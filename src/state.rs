@@ -15,7 +15,7 @@ pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 // Trang
 // ---------------------------------------------------------------------------
 
-/// Hai trang chính, chuyển bằng thanh ở đáy cửa sổ.
+/// Hai trang chính, chuyển bằng hai nút ở đầu cột trái.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     Convert,
@@ -32,7 +32,7 @@ impl Page {
         }
     }
 
-    /// Nhãn ngắn trên thanh chuyển trang.
+    /// Nhãn ngắn trên nút chuyển trang.
     pub fn label(self) -> &'static str {
         match self {
             Page::Convert => "Chuyển đổi LLC",

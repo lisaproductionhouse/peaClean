@@ -1,6 +1,5 @@
-//! THANH CHUYỂN TRANG ở đáy cửa sổ, đặt theo kiểu thanh "page" của DaVinci Resolve.
+//! THANH CHUYỂN TRANG: hai nút trang đặt ở đầu cột trái, ngay dưới logo peaLLC.
 //!
-//! Ba vùng: trái là dòng trạng thái, giữa là các trang, phải là nhãn "Giả lập" và phiên bản.
 //! Trang "Chuyển đổi LLC" có thêm huy hiệu phễu + số khi đang bật bộ lọc loại trừ, để người
 //! dùng luôn thấy bộ lọc đang ảnh hưởng đến số file xuất ra, kể cả khi đang ở trang khác.
 
@@ -10,13 +9,12 @@ use gpui_kit::*;
 
 use crate::app::AppRoot;
 use crate::events::UiEvent;
-use crate::state::{AppState, Page, APP_VERSION};
+use crate::state::{AppState, Page};
 use crate::theme::Palette;
 use crate::ui::icons::{icon, Glyph};
-use crate::ui::{page_glyph, send, widgets};
+use crate::ui::{page_glyph, send};
 
-pub const BAR_HEIGHT: f32 = 52.0;
-
+/// Hàng hai nút trang, rộng bằng cột chứa nó (hai nút chia đều).
 pub fn render(state: &AppState, p: &Palette, cx: &mut Context<AppRoot>) -> impl IntoElement {
     let filter_count = state.convert.active_filters();
 
@@ -27,51 +25,16 @@ pub fn render(state: &AppState, p: &Palette, cx: &mut Context<AppRoot>) -> impl 
             page_button(page, state.page == page, badge_count, p, cx).into_any_element()
         })
         .collect();
-    let (tone_color, _) = p.tone(state.status.tone);
 
     h_flex()
-        .w_full()
-        .h(px(BAR_HEIGHT))
         .flex_none()
+        .w_full()
+        .gap(px(6.))
         .px(px(14.))
-        .bg(p.chrome)
-        .border_t_1()
+        .py(px(8.))
+        .border_b_1()
         .border_color(p.border)
-        // Trái: dòng trạng thái.
-        .child(
-            h_flex()
-                .flex_1()
-                .min_w_0()
-                .gap(px(8.))
-                .child(widgets::dot(tone_color))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(12.))
-                        .text_color(p.text_muted)
-                        .child(SharedString::from(state.status.text.clone())),
-                ),
-        )
-        // Giữa: các trang.
-        .child(h_flex().flex_none().gap(px(6.)).children(buttons))
-        // Phải: nhãn giả lập và phiên bản.
-        .child(
-            h_flex()
-                .flex_1()
-                .justify_end()
-                .gap(px(10.))
-                .when(state.mock_mode, |this| {
-                    this.child(widgets::badge("Giả lập", p.warning, p.warning_wash))
-                })
-                .child(
-                    div()
-                        .text_size(px(11.))
-                        .text_color(p.text_faint)
-                        .child(format!("v{APP_VERSION}")),
-                ),
-        )
+        .children(buttons)
 }
 
 fn page_button(
@@ -94,7 +57,7 @@ fn page_button(
     v_flex()
         .id(page.element_id())
         .relative()
-        .w(px(124.))
+        .flex_1()
         .h(px(42.))
         .items_center()
         .justify_center()
@@ -116,17 +79,17 @@ fn page_button(
                 .text_color(label_color)
                 .child(page.label()),
         )
-        // Vạch nhấn ở mép trên của trang đang chọn.
+        // Vạch nhấn ở giữa mép trên của trang đang chọn.
         .when(active, move |this| {
             this.child(
                 div()
                     .absolute()
                     .top_0()
-                    .left(px(48.))
-                    .w(px(28.))
-                    .h(px(2.))
-                    .rounded_full()
-                    .bg(indicator),
+                    .left(px(0.))
+                    .right(px(0.))
+                    .flex()
+                    .justify_center()
+                    .child(div().w(px(28.)).h(px(2.)).rounded_full().bg(indicator)),
             )
         })
         // Huy hiệu số bộ lọc đang bật.

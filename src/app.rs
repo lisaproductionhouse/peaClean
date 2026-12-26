@@ -4,13 +4,13 @@
 //! (`Effect`) ở luồng nền, và ghép các khối giao diện trong `ui/` thành bố cục:
 //!
 //! ```text
-//! ┌──────────────┬─────────────────────────────────────────────┐
-//! │ Cột nguồn    │ Không gian làm việc (theo trang đang chọn)   │
-//! │ Timeline XML │                                             │
-//! │ (dùng chung) │                                             │
-//! ├──────────────┴─────────────────────────────────────────────┤
-//! │ trạng thái            [ Chuyển đổi LLC ][ Dọn dẹp ]  v0.6.0│
-//! └────────────────────────────────────────────────────────────┘
+//! ┌──────────────────────┬─────────────────────────────────────┐
+//! │ peaLLC + phiên bản   │ Không gian làm việc                 │
+//! │ [Chuyển đổi][Dọn dẹp]│ (theo trang đang chọn),             │
+//! │ Timeline XML         │ cao hết cửa sổ                      │
+//! │ (dùng chung)         │                                     │
+//! │ trạng thái           │                                     │
+//! └──────────────────────┴─────────────────────────────────────┘
 //! ```
 
 use std::path::PathBuf;
@@ -268,7 +268,6 @@ impl Render for AppRoot {
                         cx,
                     )),
             )
-            .child(ui::page_bar::render(&self.state, &p, cx))
             // Vẽ sau cùng để nổi lên trên mọi thứ khác.
             .child(ui::toasts::render(&self.state, &p, cx))
     }

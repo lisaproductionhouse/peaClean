@@ -15,7 +15,7 @@ use crate::state::{
 #[derive(Clone, Debug)]
 pub enum UiEvent {
     // --- Chung ---
-    /// Bấm một trang trên thanh chuyển trang.
+    /// Bấm một nút chuyển trang.
     SelectPage(Page),
 
     // --- Nguồn Timeline XML (dùng chung) ---

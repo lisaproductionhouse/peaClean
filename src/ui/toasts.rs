@@ -1,7 +1,7 @@
-//! THÔNG BÁO NỔI ở góc dưới bên phải, ngay trên thanh chuyển trang.
+//! THÔNG BÁO NỔI ở góc dưới bên phải, ngay trên thanh hành động của trang.
 //!
 //! Báo các sự kiện quan trọng kết thúc (xong chuyển đổi, xong quét, xong di chuyển). Tự biến mất
-//! sau vài giây (xem `state::TOAST_TICKS`) hoặc đóng bằng nút X. Dòng trạng thái ở đáy cửa sổ vẫn
+//! sau vài giây (xem `state::TOAST_TICKS`) hoặc đóng bằng nút X. Dòng trạng thái ở đáy cột trái vẫn
 //! giữ thông điệp cuối cùng nên không có gì bị mất khi thông báo nổi biến mất.
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -26,6 +26,7 @@ pub fn render(state: &AppState, p: &Palette, cx: &mut Context<AppRoot>) -> impl 
     v_flex()
         .absolute()
         .right(px(16.))
+        // Chừa thanh hành động (52px) ở đáy không gian làm việc, cách thêm 14px.
         .bottom(px(66.))
         .w(px(330.))
         .gap(px(8.))

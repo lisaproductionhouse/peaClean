@@ -86,11 +86,11 @@ src/
 ├─ theme.rs         bảng màu "Graphite & Pea" + áp vào theme GPUI Kit
 └─ ui/              THÀNH PHẦN GIAO DIỆN
    ├─ mod.rs            `send` / `emit`: phát UiEvent từ giao diện
-   ├─ source_panel.rs   cột trái: nạp Timeline XML dùng chung
+   ├─ source_panel.rs   cột trái: logo + phiên bản, nạp Timeline XML dùng chung, dòng trạng thái
    ├─ workspace.rs      cột phải: định tuyến trang, tiêu đề, hàng tab, dải nguồn, khung cuộn
    ├─ convert/          trang Chuyển đổi LLC (mod, config, preview, result)
    ├─ cleanup/          trang Dọn dẹp clip (mod, folders, review, result)
-   ├─ page_bar.rs       thanh chuyển trang + trạng thái (đáy cửa sổ)
+   ├─ page_bar.rs       hai nút chuyển trang (đầu cột trái)
    ├─ toasts.rs         thông báo nổi
    ├─ widgets.rs        mảnh nhỏ dùng lại (logo, badge, thẻ, tab, chip, tiến trình...)
    └─ icons.rs          icon SVG nhúng sẵn

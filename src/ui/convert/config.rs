@@ -187,8 +187,8 @@ fn edge_field(label: &'static str, input: &Entity<InputState>, p: &Palette) -> i
 }
 
 /// Khối 2: bốn bộ lọc loại trừ clip không cần cắt (mặc định tắt cả bốn), xếp thành lưới
-/// ngang 2x2 gồm những ô cùng kích thước. Số bộ lọc đang bật luôn hiện ở đây, trên thanh
-/// trang và trên thanh trạng thái.
+/// ngang 2x2 gồm những ô cùng kích thước. Số bộ lọc đang bật luôn hiện ở đây, trên nút
+/// trang ở cột trái và trên dòng trạng thái.
 fn filters_card(
     state: &AppState,
     inputs: &ConvertInputs,

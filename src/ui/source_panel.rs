@@ -1,6 +1,7 @@
-//! CỘT NGUỒN: khu vực nạp Timeline XML dùng chung cho cả hai tính năng.
+//! CỘT NGUỒN (cột trái): điều hướng và khu vực nạp Timeline XML dùng chung cho cả hai tính năng.
 //!
-//! Gồm: logo, tiêu đề + nút "Xóa tất cả", khung thả file, và danh sách file đã nạp.
+//! Từ trên xuống: logo + số phiên bản, hai nút chuyển trang (`page_bar`), tiêu đề + nút
+//! "Xóa tất cả", khung thả file, danh sách file đã nạp, và dòng trạng thái gần nhất ở đáy cột.
 //! Việc thả file thật được bắt ở view gốc (`AppRoot::render`); khung thả file ở đây chỉ
 //! đổi màu khi có file đang được kéo qua.
 
@@ -11,12 +12,16 @@ use gpui_kit::*;
 
 use crate::app::AppRoot;
 use crate::events::UiEvent;
-use crate::state::{AppState, TimelineEntry, TimelineStatus};
+use crate::state::{AppState, TimelineEntry, TimelineStatus, APP_VERSION};
 use crate::theme::Palette;
 use crate::ui::icons::{icon, Glyph};
-use crate::ui::{send, widgets};
+use crate::ui::{page_bar, send, widgets};
 
 pub const PANEL_WIDTH: f32 = 296.0;
+/// Chân cột cao bằng thanh hành động ở đáy không gian làm việc để hai đường kẻ thẳng hàng.
+const STATUS_MIN_HEIGHT: f32 = 52.0;
+/// Dòng trạng thái được xuống dòng tối đa 3 dòng (chữ 12px, giãn dòng 1.35).
+const STATUS_TEXT_MAX_HEIGHT: f32 = 49.0;
 
 pub fn render(state: &AppState, p: &Palette, cx: &mut Context<AppRoot>) -> impl IntoElement {
     v_flex()
@@ -26,13 +31,16 @@ pub fn render(state: &AppState, p: &Palette, cx: &mut Context<AppRoot>) -> impl 
         .bg(p.panel)
         .border_r_1()
         .border_color(p.border)
-        .child(brand(p))
+        .child(brand(state, p))
+        .child(page_bar::render(state, p, cx))
         .child(section_header(state, p, cx))
         .child(dropzone(p, cx))
         .child(timeline_list(state, p, cx))
+        .child(status_line(state, p))
 }
 
-fn brand(p: &Palette) -> impl IntoElement {
+/// Logo, tên app kèm số phiên bản; nhãn "Giả lập" ở mép phải khi chạy với dữ liệu giả.
+fn brand(state: &AppState, p: &Palette) -> impl IntoElement {
     h_flex()
         .flex_none()
         .h(px(52.))
@@ -43,17 +51,67 @@ fn brand(p: &Palette) -> impl IntoElement {
         .child(widgets::pea_logo(p))
         .child(
             v_flex()
+                .flex_1()
+                .min_w_0()
                 .child(
-                    div()
-                        .text_size(px(14.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child("peaLLC"),
+                    h_flex()
+                        .items_end()
+                        .gap(px(6.))
+                        .child(
+                            div()
+                                .text_size(px(14.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child("peaLLC"),
+                        )
+                        .child(
+                            div()
+                                .pb(px(1.))
+                                .text_size(px(11.))
+                                .text_color(p.text_faint)
+                                .child(format!("v{APP_VERSION}")),
+                        ),
                 )
                 .child(
                     div()
+                        .truncate()
                         .text_size(px(11.))
                         .text_color(p.text_muted)
                         .child("Hậu kỳ cho DaVinci Resolve"),
+                ),
+        )
+        .when(state.mock_mode, |this| {
+            this.child(widgets::badge("Giả lập", p.warning, p.warning_wash))
+        })
+}
+
+/// Dòng trạng thái gần nhất, ghim ở đáy cột. Cột hẹp nên cho chữ xuống dòng thay vì cắt ngang.
+fn status_line(state: &AppState, p: &Palette) -> impl IntoElement {
+    let (tone_color, _) = p.tone(state.status.tone);
+
+    v_flex()
+        .flex_none()
+        .w_full()
+        .min_h(px(STATUS_MIN_HEIGHT))
+        .justify_center()
+        .px(px(14.))
+        .py(px(8.))
+        .border_t_1()
+        .border_color(p.border)
+        .child(
+            h_flex()
+                .items_start()
+                .gap(px(8.))
+                // Chấm sắc thái canh theo dòng chữ đầu tiên.
+                .child(div().flex_none().mt(px(5.)).child(widgets::dot(tone_color)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .max_h(px(STATUS_TEXT_MAX_HEIGHT))
+                        .overflow_hidden()
+                        .text_size(px(12.))
+                        .text_color(p.text_muted)
+                        .child(SharedString::from(state.status.text.clone())),
                 ),
         )
 }

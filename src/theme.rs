@@ -16,7 +16,7 @@ use crate::state::Tone;
 #[derive(Clone, Copy)]
 pub struct Palette {
     // Bề mặt, từ sâu đến nổi.
-    /// Thanh chuyển trang ở đáy (sâu nhất).
+    /// Thanh tiêu đề và thanh trạng thái của theme GPUI Kit (sâu nhất).
     pub chrome: Hsla,
     /// Vùng lõm: khung thả file, ô nhập.
     pub inset: Hsla,
