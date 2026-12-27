@@ -28,12 +28,14 @@ bản 0.x có thể đổi API; chỉ nâng phiên bản khi sẵn sàng sửa c
 
 Cửa sổ mặc định 960x640 (nhỏ nhất 900x600); bố cục được căn để vừa vặn với kích thước này.
 
+Ứng dụng mở vào thẳng trang Dọn dẹp clip.
+
 Thử ngay:
 
 1. Trong DaVinci Resolve xuất timeline dạng **FCP 7 XML** (`.xml`), rồi kéo file vào cửa sổ hoặc
    bấm "Chọn file…". `.fcpxml` và `.drp` hiện chưa đọc được (sẽ báo lý do ngay trên dòng file).
-2. Đổi khoảng an toàn, bật vài bộ lọc, chọn thư mục xuất, **đóng ứng dụng rồi mở lại**: thiết lập
-   được khôi phục, còn danh sách timeline và thư mục thì bắt đầu trống.
+2. Sang trang Chuyển đổi LLC, đổi khoảng an toàn, bật vài bộ lọc, chọn thư mục xuất, **đóng ứng
+   dụng rồi mở lại**: thiết lập được khôi phục, còn danh sách timeline và thư mục thì bắt đầu trống.
 3. Trang Chuyển đổi LLC: tab Xem trước (danh sách ảo hóa), bấm Chuyển đổi. Khi xong có thông báo
    nổi ở góc dưới phải.
 4. Trang Dọn dẹp clip: xem thư mục được tìm tự động (hoặc chọn "Tùy chọn" rồi tự thêm), quét, chọn
@@ -44,8 +46,8 @@ Thử ngay:
 
 | Phím             | Việc                                                             |
 |------------------|------------------------------------------------------------------|
-| Ctrl/Cmd + 1     | trang Chuyển đổi LLC                                             |
-| Ctrl/Cmd + 2     | trang Dọn dẹp clip                                               |
+| Ctrl/Cmd + 1     | trang Dọn dẹp clip                                               |
+| Ctrl/Cmd + 2     | trang Chuyển đổi LLC                                             |
 | Ctrl/Cmd + O     | thêm file timeline                                               |
 | Ctrl/Cmd + Enter | việc chính của trang (Chuyển đổi, Quét, hoặc mở bước Di chuyển)  |
 | Esc              | hủy việc đang chạy, đóng hộp thoại chọn lại, hoặc thoát bước xác nhận |

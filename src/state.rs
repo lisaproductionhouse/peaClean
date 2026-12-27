@@ -15,7 +15,7 @@ pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 // Trang
 // ---------------------------------------------------------------------------
 
-/// Hai trang chính, chuyển bằng hai nút ở đầu cột trái.
+/// Hai trang chính, chuyển bằng hai nút ở đầu cột trái (thứ tự theo `ALL`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     Convert,
@@ -23,7 +23,7 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Page; 2] = [Page::Convert, Page::Cleanup];
+    pub const ALL: [Page; 2] = [Page::Cleanup, Page::Convert];
 
     pub fn element_id(self) -> &'static str {
         match self {
@@ -1218,7 +1218,7 @@ pub struct AppState {
 impl AppState {
     pub fn new(mock_mode: bool) -> Self {
         Self {
-            page: Page::Convert,
+            page: Page::Cleanup,
             timelines: Vec::new(),
             convert: ConvertSettings::new(),
             convert_view: ConvertView::Config,

@@ -3,7 +3,7 @@
 //! Ba góc nhìn, chuyển bằng thanh tab ở đầu trang:
 //! - Cấu hình (`config`): khoảng an toàn, bộ lọc loại trừ, nơi lưu file `.llc`.
 //! - Xem trước (`preview`): từng clip sẽ được xuất hay bỏ qua, cập nhật ngay khi đổi cấu hình.
-//!   Là danh sách ảo hóa chiếm trọn chiều cao còn lại nên bỏ tiêu đề trang để dành chỗ.
+//!   Là danh sách ảo hóa chiếm trọn chiều cao còn lại dưới tiêu đề trang và hàng tab.
 //! - Kết quả (`result`): tiến trình, số liệu và nhật ký của lần chuyển đổi.
 //!
 //! Thanh hành động ở đáy cột (`result::action_bar`) luôn hiện, dù đang ở góc nhìn nào:
@@ -42,10 +42,10 @@ pub fn render(
         .px(px(20.))
         .pt(px(12.))
         .gap(px(10.))
-        .when(!in_preview, |this| {
-            this.max_w(px(780.))
-                .child(workspace::page_header(Page::Convert, p))
-        })
+        // Danh sách xem trước rộng hết cột nên hàng tab cũng rộng theo; hai góc nhìn còn lại giới
+        // hạn 780 cho khớp phần nội dung bên dưới.
+        .when(!in_preview, |this| this.max_w(px(780.)))
+        .child(workspace::page_header(Page::Convert, p))
         .child(tabs_row(state, p, cx));
 
     let body: AnyElement = match state.convert_view {

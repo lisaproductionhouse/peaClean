@@ -2,8 +2,8 @@
 //!
 //! | Phím                | Việc                                                         |
 //! |---------------------|--------------------------------------------------------------|
-//! | Ctrl/Cmd + 1        | trang Chuyển đổi LLC                                         |
-//! | Ctrl/Cmd + 2        | trang Dọn dẹp clip                                           |
+//! | Ctrl/Cmd + 1        | trang Dọn dẹp clip                                           |
+//! | Ctrl/Cmd + 2        | trang Chuyển đổi LLC                                         |
 //! | Ctrl/Cmd + O        | thêm file timeline                                           |
 //! | Ctrl/Cmd + Enter    | việc chính của trang (Chuyển đổi, Quét, hoặc Di chuyển file)  |
 //! | Esc                 | hủy việc đang chạy, hoặc thoát bước xác nhận di chuyển        |
@@ -26,15 +26,15 @@ actions!(
 pub fn bind_keys(cx: &mut App) {
     // Trên macOS là Cmd, các hệ điều hành khác là Ctrl. `KeyBinding::new` đòi chuỗi
     // `&'static str` nên viết sẵn cả hai bộ, không ghép bằng `format!`.
-    let [convert, cleanup, add, run] = if cfg!(target_os = "macos") {
+    let [cleanup, convert, add, run] = if cfg!(target_os = "macos") {
         ["cmd-1", "cmd-2", "cmd-o", "cmd-enter"]
     } else {
         ["ctrl-1", "ctrl-2", "ctrl-o", "ctrl-enter"]
     };
 
     cx.bind_keys([
-        KeyBinding::new(convert, ShowConvertPage, None),
         KeyBinding::new(cleanup, ShowCleanupPage, None),
+        KeyBinding::new(convert, ShowConvertPage, None),
         KeyBinding::new(add, AddTimelines, None),
         KeyBinding::new(run, RunPrimary, None),
         KeyBinding::new("escape", CancelCurrent, None),

@@ -109,6 +109,7 @@ fn two_timelines_become_one_llc_next_to_the_source() {
     let second = scratch.file("b.xml", &timeline_xml(&[(&media, 100, 150)]));
 
     let mut app = App::new();
+    app.send(UiEvent::SelectPage(Page::Convert));
     app.send(UiEvent::DropPaths(vec![first, second]));
     assert!(app
         .state
@@ -143,6 +144,7 @@ fn same_named_clips_get_their_own_subfolder_in_the_output_folder() {
     fs::create_dir(&out).expect("tạo thư mục xuất");
 
     let mut app = App::new();
+    app.send(UiEvent::SelectPage(Page::Convert));
     app.send(UiEvent::SetSaveNextToSource(false));
     app.send(UiEvent::SetOutputDir(Some(out.clone())));
     app.send(UiEvent::DropPaths(vec![xml]));
@@ -174,6 +176,7 @@ fn cancel_finishes_the_current_file_and_stops() {
     );
 
     let mut app = App::new();
+    app.send(UiEvent::SelectPage(Page::Convert));
     app.send(UiEvent::DropPaths(vec![xml]));
 
     let mut effects = app
@@ -275,6 +278,7 @@ fn unreadable_timelines_say_why_and_conversion_waits_for_reading() {
     let broken = scratch.file("broken.xml", "<xmeml><sequence>");
 
     let mut app = App::new();
+    app.send(UiEvent::SelectPage(Page::Convert));
     let effects = app
         .controller
         .handle(&mut app.state, UiEvent::DropPaths(vec![drp, broken]));
