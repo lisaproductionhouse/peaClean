@@ -40,9 +40,9 @@ pub fn render(
     p: &Palette,
     cx: &mut Context<AppRoot>,
 ) -> impl IntoElement {
-    // Chỉ khi thực sự có danh sách để rà soát mới bỏ tiêu đề trang (để dành chỗ cho danh sách);
-    // lúc chưa có dữ liệu thì tiêu đề vẫn hiện như các tab khác.
-    let hide_title = state.cleanup_view == CleanupView::Review && review::has_list(state);
+    // Danh sách rà soát rộng hết cột nên hàng tab cũng rộng theo; các góc nhìn còn lại giới hạn
+    // 780 cho khớp phần nội dung bên dưới.
+    let wide = state.cleanup_view == CleanupView::Review && review::has_list(state);
 
     let header = v_flex()
         .flex_none()
@@ -50,10 +50,8 @@ pub fn render(
         .px(px(20.))
         .pt(px(12.))
         .gap(px(10.))
-        .when(!hide_title, |this| {
-            this.max_w(px(780.))
-                .child(workspace::page_header(Page::Cleanup, p))
-        })
+        .when(!wide, |this| this.max_w(px(780.)))
+        .child(workspace::page_header(Page::Cleanup, p))
         .child(tabs_row(state, p, cx));
 
     let body: AnyElement = match state.cleanup_view {
