@@ -97,7 +97,7 @@ impl AppRoot {
     /// còn việc xử lý nằm ở `Controller`.
     pub fn dispatch(&mut self, event: UiEvent, cx: &mut Context<Self>) {
         match event {
-            // Ba sự kiện này cần hộp thoại của hệ điều hành; kết quả quay lại `dispatch`.
+            // Bốn sự kiện này cần hộp thoại của hệ điều hành; kết quả quay lại `dispatch`.
             UiEvent::PickTimelines => self.pick_paths(
                 PathPromptOptions {
                     files: true,
@@ -131,6 +131,16 @@ impl AppRoot {
                     prompt: None,
                 },
                 |paths| Some(UiEvent::AddScanFolders(paths)),
+                cx,
+            ),
+            UiEvent::PickRelinkFolder => self.pick_paths(
+                PathPromptOptions {
+                    files: false,
+                    directories: true,
+                    multiple: true,
+                    prompt: None,
+                },
+                |paths| Some(UiEvent::RelinkFolders(paths)),
                 cx,
             ),
             other => {
@@ -221,7 +231,8 @@ impl AppRoot {
 
     /// Một nhịp: giảm thời gian sống của các thông báo nổi. Trả về `true` nếu còn thông báo.
     fn tick_toasts(&mut self, cx: &mut Context<Self>) -> bool {
-        self.controller.handle(&mut self.state, UiEvent::ToastTick);
+        let effects = self.controller.handle(&mut self.state, UiEvent::ToastTick);
+        self.run_effects(effects, cx);
         cx.notify();
 
         let alive = !self.state.toasts.is_empty();
@@ -268,6 +279,8 @@ impl Render for AppRoot {
                         cx,
                     )),
             )
+            // Hộp thoại chọn lại file thiếu (nếu đang mở) phủ lên nội dung.
+            .children(ui::cleanup::relink_dialog(&self.state, &p, cx))
             // Vẽ sau cùng để nổi lên trên mọi thứ khác.
             .child(ui::toasts::render(&self.state, &p, cx))
     }

@@ -61,11 +61,18 @@ pub trait Backend: Send + Sync {
     /// `Overwrote` nếu file đã tồn tại.
     fn export_llc(&self, job: &ExportJob) -> ExportOutcome;
 
-    /// Liệt kê mọi file (video, audio, ảnh và file khác, kể cả trong thư mục con) của một thư mục,
-    /// kèm file đi kèm (sidecar, `.llc`) của từng clip. Bỏ qua thư mục `_ChuaSuDung`.
-    fn list_media(&self, folder: &Path) -> Vec<MediaFile>;
+    /// Liệt kê mọi file (video, audio, ảnh và file khác; kể cả trong thư mục con nếu `recursive`,
+    /// trừ các thư mục trong `skip`) của một thư mục, kèm file đi kèm (sidecar, `.llc`) của từng
+    /// clip. Bỏ qua thư mục chờ xóa.
+    fn list_media(&self, folder: &Path, recursive: bool, skip: &[String]) -> Vec<MediaFile>;
 
-    /// Chuyển clip và các file đi kèm (`job.items`) vào thư mục `_ChuaSuDung`.
+    /// File (hoặc chuỗi ảnh) còn ở `path` không?
+    fn file_exists(&self, path: &Path) -> bool;
+
+    /// Tìm trong `roots` file cùng tên với từng mục của `wanted`; trả về (đường dẫn cũ, mới).
+    fn find_files(&self, roots: &[PathBuf], wanted: &[PathBuf]) -> Vec<(PathBuf, PathBuf)>;
+
+    /// Chuyển clip và các file đi kèm (`job.items`) vào thư mục `Trash`.
     ///
     /// TUYỆT ĐỐI KHÔNG xóa file và không ghi đè (đích đã có thì đổi tên đích). Một clip chỉ được
     /// coi là đã chuyển khi TẤT CẢ các file của nó đã chuyển xong.

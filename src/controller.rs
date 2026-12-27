@@ -5,6 +5,9 @@
 //! Việc nặng chạy theo từng bước một: mỗi lúc một file `.llc`, một thư mục, hoặc một clip; kết
 //! quả quay về dưới dạng `UiEvent` rồi `Controller` giao bước kế tiếp. Timeline thì được đọc
 //! song song vì chúng độc lập với nhau.
+//!
+//! Chế độ Tự động của trang Dọn dẹp: mỗi khi danh sách timeline đổi (và đã đọc xong), kiểm tra
+//! các file video ở luồng nền rồi tính thư mục rà soát từ nơi tìm thấy chúng.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -14,15 +17,18 @@ use crate::backend::{Backend, ExportOutcome, MoveOutcome, TimelineInspection};
 use crate::cleanup;
 use crate::effects::Effect;
 use crate::events::UiEvent;
+use crate::paths;
 use crate::plan::{self, format_size};
 use crate::state::{
-    AppState, CleanupView, ConvertRun, ConvertSettings, ConvertView, ExportJob, ExtendEdge,
-    FilterKind, FolderId, LogLine, MediaFile, MoveJob, MoveProgress, MoveRun, Page, RunProgress,
-    ScanFolder, ScanProgress, ScanRun, StatusMessage, TimelineEntry, TimelineId, TimelineStatus,
-    Tone, UnusedClip, EXTEND_SPEC,
+    AppState, AutoTask, CleanupView, ConvertRun, ConvertSettings, ConvertView, ExportJob,
+    ExtendEdge, FilterKind, FolderId, FolderMode, LogLine, MediaFile, MoveJob, MoveProgress,
+    MoveRun, Page, RunProgress, ScanFolder, ScanProgress, ScanRun, StatusMessage, TimelineEntry,
+    TimelineId, TimelineStatus, Tone, UnusedClip, EXTEND_SPEC,
 };
 
 const BUSY_MOVING: &str = "Đang di chuyển file: đợi xong hoặc bấm Hủy trước khi đổi timeline";
+const BUSY_SCANNING: &str = "Đang quét: hãy đợi quét xong hoặc hủy trước khi đổi danh sách thư mục";
+const NO_FOOTAGE_FOLDER: &str = "Chưa tìm được thư mục footage nào để quét";
 
 pub struct Controller {
     backend: Arc<dyn Backend>,
@@ -46,10 +52,13 @@ impl Controller {
         match event {
             UiEvent::SelectPage(page) => state.page = page,
 
-            // `PickTimelines`, `PickOutputDir` và `PickScanFolder` cần hộp thoại của hệ điều
-            // hành nên do `AppRoot` đổi thành `DropPaths` / `SetOutputDir` / `AddScanFolders`
-            // trước khi tới đây (xem app.rs).
-            UiEvent::PickTimelines | UiEvent::PickOutputDir | UiEvent::PickScanFolder => {}
+            // Các sự kiện `Pick…` cần hộp thoại của hệ điều hành nên do `AppRoot` đổi thành
+            // `DropPaths` / `SetOutputDir` / `AddScanFolders` / `RelinkFolders` trước khi tới
+            // đây (xem app.rs).
+            UiEvent::PickTimelines
+            | UiEvent::PickOutputDir
+            | UiEvent::PickScanFolder
+            | UiEvent::PickRelinkFolder => {}
             UiEvent::DialogFailed(reason) => {
                 state.status = StatusMessage::new(
                     Tone::Warning,
@@ -108,6 +117,18 @@ impl Controller {
                 state.cleanup_view = view;
                 state.review.confirming = false;
             }
+            UiEvent::SetFolderMode(mode) => set_folder_mode(state, mode),
+            UiEvent::SetScanSubfolders(recursive) => set_scan_subfolders(state, recursive),
+            UiEvent::ExcludeAutoFolder(id) => exclude_auto_folder(state, id),
+            UiEvent::RestoreAutoFolders => restore_auto_folders(state),
+            UiEvent::FilesLocated { request, located } => {
+                effects.extend(files_located(state, request, located))
+            }
+            UiEvent::OpenRelink => open_relink(state),
+            UiEvent::RelinkFolders(roots) => effects.extend(relink_folders(state, roots)),
+            UiEvent::FilesFound { request, found } => files_found(state, request, found),
+            UiEvent::SkipMissing => effects.extend(skip_missing(state)),
+            UiEvent::CancelRelink => cancel_relink(state),
             UiEvent::AddScanFolders(paths) => add_scan_folders(state, paths),
             UiEvent::RemoveScanFolder(id) => remove_scan_folder(state, id),
             UiEvent::ClearScanFolders => clear_scan_folders(state),
@@ -144,6 +165,9 @@ impl Controller {
             }
         }
 
+        // Chế độ Tự động tìm lại file footage khi danh sách timeline vừa đổi.
+        effects.extend(locate_if_stale(state));
+
         // Kế hoạch xuất .llc chỉ tính lại khi timeline hoặc cấu hình đổi, không tính ở mỗi lần vẽ.
         if refresh_plan {
             state.plan = plan::build(state);
@@ -168,18 +192,33 @@ impl Controller {
         if !files.is_empty() {
             add_timelines(state, files, effects);
         }
-        if !dirs.is_empty() {
+        if dirs.is_empty() {
+            return;
+        }
+        // Đang hỏi chọn lại file thiếu thì thư mục thả vào là nơi để tìm.
+        if state.auto.relinking {
+            effects.extend(relink_folders(state, dirs));
+        } else {
             add_scan_folders(state, dirs);
         }
     }
 
-    /// Bắt đầu quét: liệt kê lần lượt từng thư mục ở luồng nền.
+    /// Bắt đầu quét: liệt kê lần lượt từng thư mục ở luồng nền. Chế độ Tự động kiểm tra lại các
+    /// file footage trước, vì ổ đĩa có thể vừa rút hoặc vừa cắm.
     fn start_scan(&self, state: &mut AppState) -> Option<Effect> {
         if state.scan.is_running() || state.move_run.is_running() {
             return None;
         }
         if let Some(reason) = cleanup::blocker(state) {
             state.status = StatusMessage::new(Tone::Warning, reason);
+            return None;
+        }
+        if state.folder_mode == FolderMode::Auto {
+            state.auto.stale = true;
+            state.auto.scan_after = true;
+            state.auto.relinking = false;
+            state.cleanup_view = CleanupView::Folders;
+            state.status = StatusMessage::new(Tone::Info, "Đang tìm file footage…");
             return None;
         }
         // Ổ đĩa đã rút thì phải báo, nếu không kết quả "0 file chưa dùng" sẽ gây hiểu lầm.
@@ -198,21 +237,7 @@ impl Controller {
             return None;
         }
 
-        let id = state.next_scan_id();
-        match cleanup::prepare(state, id) {
-            Err(reason) => {
-                state.status = StatusMessage::new(Tone::Warning, reason);
-                None
-            }
-            Ok(progress) => {
-                warn_unreadable_timelines(state);
-                let effect = next_listing(&progress);
-                state.status = StatusMessage::new(Tone::Info, progress.label());
-                state.scan = ScanRun::Running(progress);
-                state.cleanup_view = CleanupView::Folders;
-                effect
-            }
-        }
+        begin_scan(state)
     }
 
     fn open_folder(&self, state: &mut AppState, dir: PathBuf) -> Option<Effect> {
@@ -284,7 +309,7 @@ fn add_timelines(state: &mut AppState, paths: Vec<PathBuf>, effects: &mut Vec<Ef
         return;
     }
 
-    invalidate_scan(state);
+    timelines_changed(state);
     state.import_batch.ids.extend(added);
     state.import_batch.skipped += skipped;
     state.status = StatusMessage::new(
@@ -313,6 +338,7 @@ fn apply_inspection(state: &mut AppState, id: TimelineId, inspection: TimelineIn
                 entry.status = TimelineStatus::Warning { reason };
             }
         }
+        state.auto.stale = true;
     }
 
     finish_import(state);
@@ -496,6 +522,289 @@ fn invalidate_scan(state: &mut AppState) {
     state.review.clear();
 }
 
+/// Danh sách timeline đổi thì kết quả tìm footage, lần quét đang chờ và hộp thoại chọn lại đều
+/// đã cũ.
+fn timelines_changed(state: &mut AppState) {
+    invalidate_scan(state);
+    drop_auto_task(state);
+    state.auto.stale = true;
+}
+
+/// Bỏ việc nền đang chờ của chế độ Tự động (kết quả của nó sẽ bị bỏ qua), lần quét đang chờ và
+/// hộp thoại chọn lại.
+fn drop_auto_task(state: &mut AppState) {
+    state.auto.busy = None;
+    state.auto.request += 1;
+    state.auto.scan_after = false;
+    state.auto.relinking = false;
+}
+
+// ---------------------------------------------------------------------------
+// Dọn dẹp: chế độ Tự động
+// ---------------------------------------------------------------------------
+
+/// Giao việc kiểm tra các file footage nếu cần. Chế độ Tùy chọn không cần; đang đọc timeline thì
+/// đợi đọc xong.
+fn locate_if_stale(state: &mut AppState) -> Option<Effect> {
+    if state.folder_mode != FolderMode::Auto
+        || !state.auto.stale
+        || state.is_reading()
+        || state.move_run.is_running()
+    {
+        return None;
+    }
+    state.auto.stale = false;
+    state.auto.request += 1;
+
+    let files: Vec<(PathBuf, Option<PathBuf>)> = cleanup::footage_files(state)
+        .into_iter()
+        .map(|path| {
+            let relinked = state.auto.relinked.get(&paths::normalize(&path)).cloned();
+            (path, relinked)
+        })
+        .collect();
+    if files.is_empty() {
+        state.auto.busy = None;
+        state.auto.relinking = false;
+        state.auto.located.clear();
+        if std::mem::take(&mut state.auto.scan_after) {
+            state.status = StatusMessage::new(Tone::Warning, NO_FOOTAGE_FOLDER);
+        }
+        rebuild_auto_folders(state);
+        return None;
+    }
+
+    state.auto.busy = Some(AutoTask::Locating);
+    Some(Effect::LocateFiles {
+        request: state.auto.request,
+        files,
+    })
+}
+
+/// Tính lại thư mục rà soát từ nơi tìm thấy các file. Thư mục vẫn còn thì giữ mã và số file đã
+/// quét; danh sách đổi thì kết quả quét cũ bị bỏ.
+fn rebuild_auto_folders(state: &mut AppState) {
+    let plan = cleanup::plan_folders(
+        &state.auto.located,
+        state.auto.recursive,
+        &state.auto.excluded,
+        paths::home_dir().as_deref(),
+    );
+    let previous = std::mem::take(&mut state.auto.folders);
+    let unchanged = previous.len() == plan.folders.len()
+        && previous
+            .iter()
+            .zip(&plan.folders)
+            .all(|(old, (path, _))| old.path == *path);
+
+    let mut folders = Vec::with_capacity(plan.folders.len());
+    for (path, clips) in plan.folders {
+        let folder = match previous.iter().find(|old| old.path == path) {
+            Some(old) => ScanFolder {
+                clips: Some(clips),
+                ..old.clone()
+            },
+            None => ScanFolder {
+                id: state.next_folder_id(),
+                path,
+                last_files: None,
+                clips: Some(clips),
+            },
+        };
+        folders.push(folder);
+    }
+
+    state.auto.folders = folders;
+    state.auto.skipped = plan.skipped;
+    state.auto.missing = plan.missing;
+    if !unchanged {
+        invalidate_scan(state);
+    }
+}
+
+/// Đã kiểm tra xong các file: cập nhật thư mục, và nếu người dùng đang đợi quét thì quét luôn
+/// (hoặc hỏi chọn lại file thiếu).
+fn files_located(
+    state: &mut AppState,
+    request: u64,
+    located: Vec<(PathBuf, Option<PathBuf>)>,
+) -> Option<Effect> {
+    if request != state.auto.request || state.auto.busy != Some(AutoTask::Locating) {
+        return None;
+    }
+    state.auto.busy = None;
+    state.auto.located = located;
+    rebuild_auto_folders(state);
+
+    let missing = state.auto.missing.len();
+    if missing == 0 {
+        state.auto.relinking = false;
+    } else if state.auto.scan_after {
+        state.auto.relinking = true;
+    }
+    if missing > 0 {
+        if state.page == Page::Cleanup {
+            let text = if state.auto.relinking {
+                format!("Còn thiếu {missing} file video: chọn thư mục khác hoặc bỏ qua")
+            } else {
+                format!("Không tìm thấy {missing} file video ghi trong XML")
+            };
+            state.status = StatusMessage::new(Tone::Warning, text);
+        }
+        return None;
+    }
+
+    if !std::mem::take(&mut state.auto.scan_after) {
+        return None;
+    }
+    if state.auto.folders.is_empty() {
+        state.status = StatusMessage::new(Tone::Warning, NO_FOOTAGE_FOLDER);
+        return None;
+    }
+    begin_scan(state)
+}
+
+fn open_relink(state: &mut AppState) {
+    if state.scan.is_running() || state.move_run.is_running() || state.auto.missing.is_empty() {
+        return;
+    }
+    state.auto.relinking = true;
+}
+
+/// Tìm các file thiếu trong những thư mục người dùng vừa chọn.
+fn relink_folders(state: &mut AppState, roots: Vec<PathBuf>) -> Option<Effect> {
+    if !state.auto.relinking || state.auto.busy.is_some() || roots.is_empty() {
+        return None;
+    }
+    state.auto.request += 1;
+    state.auto.busy = Some(AutoTask::Searching);
+    state.status = StatusMessage::new(
+        Tone::Info,
+        format!("Đang tìm {} file…", state.auto.missing.len()),
+    );
+    Some(Effect::SearchFiles {
+        request: state.auto.request,
+        roots,
+        wanted: state.auto.missing.clone(),
+    })
+}
+
+fn files_found(state: &mut AppState, request: u64, found: Vec<(PathBuf, PathBuf)>) {
+    if request != state.auto.request || state.auto.busy != Some(AutoTask::Searching) {
+        return;
+    }
+    state.auto.busy = None;
+    if found.is_empty() {
+        state.status = StatusMessage::new(
+            Tone::Warning,
+            "Không tìm thấy file cần tìm trong thư mục vừa chọn",
+        );
+        return;
+    }
+    state.status = StatusMessage::new(Tone::Success, format!("Đã tìm lại {} file", found.len()));
+    for (old, new) in found {
+        state.auto.relinked.insert(paths::normalize(&old), new);
+    }
+    state.auto.stale = true;
+}
+
+/// "Bỏ qua và quét": quét những thư mục đã tìm được, file thiếu để sau.
+fn skip_missing(state: &mut AppState) -> Option<Effect> {
+    if !state.auto.relinking || state.auto.busy.is_some() {
+        return None;
+    }
+    state.auto.relinking = false;
+    state.auto.scan_after = false;
+    if state.auto.folders.is_empty() {
+        state.status = StatusMessage::new(Tone::Warning, NO_FOOTAGE_FOLDER);
+        return None;
+    }
+    begin_scan(state)
+}
+
+fn cancel_relink(state: &mut AppState) {
+    if !state.auto.relinking && !state.auto.scan_after {
+        return;
+    }
+    if state.auto.busy == Some(AutoTask::Searching) {
+        state.auto.busy = None;
+        state.auto.request += 1;
+    }
+    let text = if state.auto.scan_after {
+        "Đã bỏ lần quét đang chờ"
+    } else {
+        "Đã đóng hộp thoại chọn lại"
+    };
+    state.auto.relinking = false;
+    state.auto.scan_after = false;
+    state.status = StatusMessage::new(Tone::Info, text);
+}
+
+fn set_folder_mode(state: &mut AppState, mode: FolderMode) {
+    if state.folder_mode == mode {
+        return;
+    }
+    if state.scan.is_running() || state.move_run.is_running() {
+        state.status = StatusMessage::new(Tone::Warning, BUSY_SCANNING);
+        return;
+    }
+    switch_mode(state, mode);
+    state.status = StatusMessage::new(
+        Tone::Info,
+        match mode {
+            FolderMode::Auto => "Tự động: lấy thư mục footage từ đường dẫn trong XML",
+            FolderMode::Manual => "Tùy chọn: tự thêm thư mục cần rà soát",
+        },
+    );
+}
+
+fn switch_mode(state: &mut AppState, mode: FolderMode) {
+    // Kết quả quét thuộc về danh sách thư mục của chế độ cũ.
+    invalidate_scan(state);
+    drop_auto_task(state);
+    state.folder_mode = mode;
+    state.auto.stale = mode == FolderMode::Auto;
+}
+
+fn set_scan_subfolders(state: &mut AppState, recursive: bool) {
+    if state.scan.is_running() || state.move_run.is_running() {
+        state.status = StatusMessage::new(Tone::Warning, BUSY_SCANNING);
+        return;
+    }
+    if state.auto.recursive == recursive {
+        return;
+    }
+    state.auto.recursive = recursive;
+    rebuild_auto_folders(state);
+    invalidate_scan(state);
+}
+
+fn exclude_auto_folder(state: &mut AppState, id: FolderId) {
+    if state.scan.is_running() || state.move_run.is_running() {
+        return;
+    }
+    let Some(folder) = state.auto.folders.iter().find(|folder| folder.id == id) else {
+        return;
+    };
+    let path = folder.path.clone();
+    state.auto.excluded.insert(paths::normalize(&path));
+    rebuild_auto_folders(state);
+    state.status = StatusMessage::new(
+        Tone::Info,
+        format!("Đã bỏ thư mục “{}” khỏi lần quét", path.display()),
+    );
+}
+
+fn restore_auto_folders(state: &mut AppState) {
+    if state.scan.is_running() || state.move_run.is_running() || state.auto.excluded.is_empty() {
+        return;
+    }
+    state.auto.excluded.clear();
+    rebuild_auto_folders(state);
+    invalidate_scan(state);
+    state.status = StatusMessage::new(Tone::Info, "Đã khôi phục các thư mục đã bỏ");
+}
+
 /// Clip chỉ nằm trong một timeline đọc lỗi sẽ bị coi là chưa dùng: nhắc người dùng.
 fn warn_unreadable_timelines(state: &mut AppState) {
     let unreadable = state
@@ -514,11 +823,13 @@ fn warn_unreadable_timelines(state: &mut AppState) {
 
 fn add_scan_folders(state: &mut AppState, paths: Vec<PathBuf>) {
     if state.scan.is_running() || state.move_run.is_running() {
-        state.status = StatusMessage::new(
-            Tone::Warning,
-            "Đang quét: hãy đợi quét xong hoặc hủy trước khi đổi danh sách thư mục",
-        );
+        state.status = StatusMessage::new(Tone::Warning, BUSY_SCANNING);
         return;
+    }
+    // Tự thêm thư mục nghĩa là dùng chế độ Tùy chọn.
+    let switched = state.folder_mode == FolderMode::Auto;
+    if switched {
+        switch_mode(state, FolderMode::Manual);
     }
 
     let mut added = 0usize;
@@ -533,6 +844,7 @@ fn add_scan_folders(state: &mut AppState, paths: Vec<PathBuf>) {
             id,
             path,
             last_files: None,
+            clips: None,
         });
         added += 1;
     }
@@ -545,6 +857,9 @@ fn add_scan_folders(state: &mut AppState, paths: Vec<PathBuf>) {
     invalidate_scan(state);
 
     let mut text = format!("Đã thêm {added} thư mục");
+    if switched {
+        text.push_str(" (chế độ Tùy chọn)");
+    }
     if skipped > 0 {
         text.push_str(&format!(", bỏ qua {skipped} thư mục trùng"));
     }
@@ -580,6 +895,25 @@ fn clear_scan_folders(state: &mut AppState) {
     state.status = StatusMessage::new(Tone::Info, format!("Đã bỏ {count} thư mục khỏi danh sách"));
 }
 
+/// Xếp các thư mục vào hàng đợi và giao việc liệt kê thư mục đầu tiên.
+fn begin_scan(state: &mut AppState) -> Option<Effect> {
+    let id = state.next_scan_id();
+    match cleanup::prepare(state, id) {
+        Err(reason) => {
+            state.status = StatusMessage::new(Tone::Warning, reason);
+            None
+        }
+        Ok(progress) => {
+            warn_unreadable_timelines(state);
+            let effect = next_listing(&progress);
+            state.status = StatusMessage::new(Tone::Info, progress.label());
+            state.scan = ScanRun::Running(progress);
+            state.cleanup_view = CleanupView::Folders;
+            effect
+        }
+    }
+}
+
 fn next_listing(progress: &ScanProgress) -> Option<Effect> {
     progress
         .pending
@@ -588,6 +922,8 @@ fn next_listing(progress: &ScanProgress) -> Option<Effect> {
             scan: progress.id,
             folder: *folder,
             path: path.clone(),
+            recursive: progress.recursive,
+            skip: progress.skip.clone(),
         })
 }
 
@@ -631,7 +967,8 @@ fn finish_scan(state: &mut AppState, progress: ScanProgress, cancelled: bool) {
     // Lần quét đầy đủ thì ghi lại số file của từng thư mục để hiện ở danh sách.
     if !cancelled {
         for (id, files) in &progress.folder_files {
-            if let Some(folder) = state.folders.iter_mut().find(|folder| folder.id == *id) {
+            let folders = state.scan_folders_mut();
+            if let Some(folder) = folders.iter_mut().find(|folder| folder.id == *id) {
                 folder.last_files = Some(*files);
             }
         }
@@ -726,7 +1063,10 @@ fn request_move(state: &mut AppState) {
     state.cleanup_view = CleanupView::Review;
     state.status = StatusMessage::new(
         Tone::Info,
-        "Hãy xác nhận: file không bị xóa, chỉ được chuyển vào thư mục _ChuaSuDung",
+        format!(
+            "Hãy xác nhận: file không bị xóa, chỉ được chuyển vào thư mục {}",
+            cleanup::HOLDING_DIR
+        ),
     );
 }
 
@@ -856,7 +1196,7 @@ fn remove_timeline(state: &mut AppState, id: TimelineId) {
     }
     if let Some(index) = state.timelines.iter().position(|entry| entry.id == id) {
         let removed = state.timelines.remove(index);
-        invalidate_scan(state);
+        timelines_changed(state);
         state.status = StatusMessage::new(
             Tone::Info,
             format!("Đã xóa “{}” khỏi danh sách", removed.file_name),
@@ -875,7 +1215,10 @@ fn clear_timelines(state: &mut AppState) {
     }
     state.timelines.clear();
     state.import_batch = Default::default();
-    invalidate_scan(state);
+    // Dự án mới: quên cả những gì đã chọn lại hoặc đã bỏ.
+    state.auto.relinked.clear();
+    state.auto.excluded.clear();
+    timelines_changed(state);
     state.status = StatusMessage::new(Tone::Info, format!("Đã xóa {count} timeline khỏi danh sách"));
 }
 

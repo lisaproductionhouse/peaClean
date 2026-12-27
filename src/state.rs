@@ -3,7 +3,7 @@
 //! Module này là Rust thuần: không import GPUI, không đọc đĩa. Giao diện chỉ *đọc*
 //! các struct ở đây; mọi thay đổi đi qua `Controller` (xem `controller.rs`).
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 use crate::paths;
@@ -51,7 +51,7 @@ impl Page {
     pub fn description(self) -> &'static str {
         match self {
             Page::Convert => "Tạo file .llc từ những đoạn footage thực sự được dùng trên timeline.",
-            Page::Cleanup => "Tìm clip quay thừa và chuyển vào khu vực chờ xóa an toàn.",
+            Page::Cleanup => "Tìm clip quay thừa và chuyển vào thư mục Trash (không xóa hẳn).",
         }
     }
 }
@@ -569,13 +569,87 @@ impl ConvertRun {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct FolderId(pub u64);
 
-/// Một thư mục người dùng chọn để rà soát clip thừa.
+/// Một thư mục được rà soát để tìm clip thừa.
 #[derive(Clone, Debug)]
 pub struct ScanFolder {
     pub id: FolderId,
     pub path: PathBuf,
     /// Số file quét được ở lần quét gần nhất; `None` nếu chưa quét.
     pub last_files: Option<usize>,
+    /// Số file video timeline dùng nằm trong thư mục; chỉ có ở chế độ Tự động.
+    pub clips: Option<usize>,
+}
+
+/// Cách chọn thư mục rà soát.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FolderMode {
+    /// Lấy thư mục từ đường dẫn video trong XML.
+    #[default]
+    Auto,
+    /// Người dùng tự thêm thư mục.
+    Manual,
+}
+
+impl FolderMode {
+    pub const ALL: [FolderMode; 2] = [FolderMode::Auto, FolderMode::Manual];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            FolderMode::Auto => "Tự động",
+            FolderMode::Manual => "Tùy chọn",
+        }
+    }
+
+    pub fn element_id(self) -> &'static str {
+        match self {
+            FolderMode::Auto => "folder-mode-auto",
+            FolderMode::Manual => "folder-mode-manual",
+        }
+    }
+}
+
+/// Một thư mục footage mà chế độ Tự động không quét, kèm lý do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SkippedFolder {
+    pub path: PathBuf,
+    pub clips: usize,
+    pub reason: &'static str,
+}
+
+/// Việc nền mà chế độ Tự động đang chờ.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AutoTask {
+    /// Kiểm tra file footage còn ở chỗ cũ không.
+    Locating,
+    /// Tìm file thiếu trong thư mục người dùng chọn.
+    Searching,
+}
+
+/// Dữ liệu của chế độ Tự động.
+#[derive(Clone, Debug, Default)]
+pub struct AutoScan {
+    /// Quét cả thư mục con của mỗi thư mục footage.
+    pub recursive: bool,
+    /// Từng file video trong timeline: đường dẫn ghi trong XML và nơi tìm thấy (`None` là không
+    /// thấy).
+    pub located: Vec<(PathBuf, Option<PathBuf>)>,
+    /// Kết quả chọn lại: đường dẫn cũ (đã chuẩn hóa) -> đường dẫn mới.
+    pub relinked: HashMap<String, PathBuf>,
+    /// Thư mục người dùng bỏ khỏi lần quét (đã chuẩn hóa).
+    pub excluded: HashSet<String>,
+    /// Thư mục sẽ quét, tính từ các trường trên (xem `cleanup::plan_folders`).
+    pub folders: Vec<ScanFolder>,
+    pub skipped: Vec<SkippedFolder>,
+    pub missing: Vec<PathBuf>,
+    /// Danh sách timeline vừa đổi: cần tìm lại file.
+    pub stale: bool,
+    pub busy: Option<AutoTask>,
+    /// Mã của việc nền gần nhất: kết quả cũ hơn bị bỏ qua.
+    pub request: u64,
+    /// Người dùng đã bấm quét: quét ngay khi tìm xong.
+    pub scan_after: bool,
+    /// Hộp thoại chọn lại (relink) đang mở.
+    pub relinking: bool,
 }
 
 /// Ba góc nhìn của trang Dọn dẹp clip.
@@ -628,7 +702,7 @@ pub struct MediaFile {
 /// Một clip được xác định là chưa từng dùng trên bất kỳ timeline nào đã nạp.
 #[derive(Clone, Debug)]
 pub struct UnusedClip {
-    /// Thư mục rà soát "sở hữu" clip này (nơi sẽ có thư mục `_ChuaSuDung`).
+    /// Thư mục rà soát "sở hữu" clip này (nơi sẽ có thư mục `Trash`).
     pub folder: FolderId,
     pub path: PathBuf,
     pub name: String,
@@ -749,6 +823,10 @@ impl FrameSequence {
 pub struct ScanProgress {
     /// Mã lần quét: kết quả liệt kê của một lần quét đã hủy bị bỏ qua.
     pub id: u64,
+    /// Quét cả thư mục con.
+    pub recursive: bool,
+    /// Thư mục không được quét (đã chuẩn hóa).
+    pub skip: Vec<String>,
     /// Thư mục chưa liệt kê xong (thư mục đầu hàng đang được liệt kê ở luồng nền).
     pub pending: VecDeque<(FolderId, PathBuf)>,
     /// Tổng số thư mục của lần quét.
@@ -849,7 +927,7 @@ impl ScanRun {
 }
 
 // ---------------------------------------------------------------------------
-// Dọn dẹp clip: chọn lọc clip thừa và di chuyển vào `_ChuaSuDung`
+// Dọn dẹp clip: chọn lọc clip thừa và di chuyển vào `Trash`
 // ---------------------------------------------------------------------------
 
 /// Nhóm clip hiển thị ở góc nhìn Clip thừa.
@@ -976,11 +1054,11 @@ pub struct MoveJob {
     /// Clip chính đứng đầu, theo sau là các file đi kèm (cùng đi vào một thư mục đích).
     pub items: Vec<MoveItem>,
     pub size_mb: f64,
-    /// Thư mục `_ChuaSuDung` đích, nằm trong thư mục rà soát sở hữu clip.
+    /// Thư mục `Trash` đích, nằm trong thư mục rà soát sở hữu clip.
     pub holding: PathBuf,
 }
 
-/// Một thư mục `_ChuaSuDung` đã nhận file, kèm số clip đã chuyển vào đó.
+/// Một thư mục `Trash` đã nhận file, kèm số clip đã chuyển vào đó.
 #[derive(Clone, Debug)]
 pub struct HoldingDir {
     pub path: PathBuf,
@@ -1114,7 +1192,10 @@ pub struct AppState {
     pub preview_filter: PreviewFilter,
     pub run: ConvertRun,
     pub cleanup_view: CleanupView,
+    /// Thư mục người dùng tự thêm (chế độ Tùy chọn).
     pub folders: Vec<ScanFolder>,
+    pub folder_mode: FolderMode,
+    pub auto: AutoScan,
     pub scan: ScanRun,
     pub review: ReviewState,
     pub move_run: MoveRun,
@@ -1145,6 +1226,8 @@ impl AppState {
             run: ConvertRun::Idle,
             cleanup_view: CleanupView::Folders,
             folders: Vec::new(),
+            folder_mode: FolderMode::default(),
+            auto: AutoScan::default(),
             scan: ScanRun::Idle,
             review: ReviewState::default(),
             move_run: MoveRun::Idle,
@@ -1195,6 +1278,21 @@ impl AppState {
     pub fn next_folder_id(&mut self) -> FolderId {
         self.next_folder += 1;
         FolderId(self.next_folder)
+    }
+
+    /// Thư mục rà soát của chế độ đang chọn.
+    pub fn scan_folders(&self) -> &[ScanFolder] {
+        match self.folder_mode {
+            FolderMode::Auto => &self.auto.folders,
+            FolderMode::Manual => &self.folders,
+        }
+    }
+
+    pub fn scan_folders_mut(&mut self) -> &mut [ScanFolder] {
+        match self.folder_mode {
+            FolderMode::Auto => &mut self.auto.folders,
+            FolderMode::Manual => &mut self.folders,
+        }
     }
 
     pub fn has_folder(&self, path: &Path) -> bool {

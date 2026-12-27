@@ -1,7 +1,7 @@
 //! Backend thật: nối trait `Backend` với lõi xử lý trong `engine/`.
 //! Mọi hàm ở đây đụng tới đĩa và được gọi từ luồng nền (xem `effects.rs`).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::{Backend, ExportOutcome, MoveOutcome, TimelineInspection};
 use crate::engine;
@@ -36,8 +36,16 @@ impl Backend for RealBackend {
         }
     }
 
-    fn list_media(&self, folder: &Path) -> Vec<MediaFile> {
-        engine::scan::list_media(folder)
+    fn list_media(&self, folder: &Path, recursive: bool, skip: &[String]) -> Vec<MediaFile> {
+        engine::scan::list_media(folder, recursive, &skip.iter().cloned().collect())
+    }
+
+    fn file_exists(&self, path: &Path) -> bool {
+        engine::locate::exists(path)
+    }
+
+    fn find_files(&self, roots: &[PathBuf], wanted: &[PathBuf]) -> Vec<(PathBuf, PathBuf)> {
+        engine::locate::search(roots, wanted)
     }
 
     fn move_to_holding(&self, job: &MoveJob) -> MoveOutcome {

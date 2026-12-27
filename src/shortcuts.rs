@@ -81,6 +81,11 @@ fn primary_event(state: &AppState) -> Option<UiEvent> {
             if state.scan.is_running() || state.move_run.is_running() || state.review.confirming {
                 return None;
             }
+            // Hộp thoại chọn lại đang mở: việc chính là chọn thư mục.
+            if state.auto.relinking {
+                let idle = state.auto.busy.is_none();
+                return idle.then_some(UiEvent::PickRelinkFolder);
+            }
             match &state.scan {
                 ScanRun::Finished(report) if !report.cancelled => Some(UiEvent::RequestMove),
                 _ => Some(UiEvent::StartScan),
@@ -95,6 +100,8 @@ fn cancel_event(state: &AppState) -> Option<UiEvent> {
         Some(UiEvent::CancelMove)
     } else if state.scan.is_running() {
         Some(UiEvent::CancelScan)
+    } else if state.page == Page::Cleanup && (state.auto.relinking || state.auto.scan_after) {
+        Some(UiEvent::CancelRelink)
     } else if state.run.is_running() {
         Some(UiEvent::CancelConvert)
     } else if state.review.confirming {

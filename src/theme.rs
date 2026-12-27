@@ -54,6 +54,9 @@ pub struct Palette {
     pub danger_wash: Hsla,
     pub info: Hsla,
     pub info_wash: Hsla,
+
+    /// Màn mờ phủ cửa sổ phía sau hộp thoại.
+    pub scrim: Hsla,
 }
 
 impl Palette {
@@ -90,6 +93,7 @@ impl Palette {
             danger_wash: alpha(0xEE7B7221),
             info: solid(0x7FB4E8),
             info_wash: alpha(0x7FB4E81F),
+            scrim: alpha(0x000000A6),
         }
     }
 

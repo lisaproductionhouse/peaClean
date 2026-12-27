@@ -4,6 +4,7 @@
 //! từ luồng nền (xem `effects.rs`).
 
 pub mod llc;
+pub mod locate;
 pub mod models;
 pub mod mover;
 pub mod pathurl;

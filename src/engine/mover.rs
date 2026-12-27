@@ -1,4 +1,4 @@
-//! Chuyển một clip cùng các file đi kèm vào thư mục `_ChuaSuDung`.
+//! Chuyển một clip cùng các file đi kèm vào thư mục `Trash`.
 //!
 //! Quy tắc an toàn (theo `Backend::move_to_holding`):
 //! - Không bao giờ xóa file của người dùng. Bản gốc chỉ được bỏ sau khi bản sao đã đủ dữ liệu.
@@ -167,7 +167,7 @@ mod tests {
         fs::create_dir_all(root.join("Day1")).unwrap();
         fs::write(root.join("Day1/a.mp4"), b"video").unwrap();
         fs::write(root.join("Day1/aM01.XML"), b"meta").unwrap();
-        let target = root.join("_ChuaSuDung/Day1");
+        let target = root.join("Trash/Day1");
 
         move_clip(&[
             item(root.join("Day1/a.mp4"), target.join("a.mp4")),
@@ -183,7 +183,7 @@ mod tests {
     #[test]
     fn never_overwrites_and_keeps_the_pair_together() {
         let root = temp_dir("suffix");
-        let target = root.join("_ChuaSuDung");
+        let target = root.join("Trash");
         fs::create_dir_all(&target).unwrap();
         fs::write(target.join("C1.mp4"), b"cu").unwrap();
         fs::write(root.join("C1.mp4"), b"moi").unwrap();

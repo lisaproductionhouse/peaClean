@@ -8,8 +8,8 @@ use std::path::PathBuf;
 
 use crate::backend::{ExportOutcome, MoveOutcome, TimelineInspection};
 use crate::state::{
-    CleanupView, ConvertView, ExportJob, ExtendEdge, FilterKind, FolderId, MediaFile, MoveJob,
-    Page, PreviewFilter, ReviewFilter, TimelineId,
+    CleanupView, ConvertView, ExportJob, ExtendEdge, FilterKind, FolderId, FolderMode, MediaFile,
+    MoveJob, Page, PreviewFilter, ReviewFilter, TimelineId,
 };
 
 #[derive(Clone, Debug)]
@@ -65,6 +65,34 @@ pub enum UiEvent {
     // --- Dọn dẹp clip ---
     /// Chuyển giữa các góc nhìn Thư mục / Clip thừa / Kết quả.
     SetCleanupView(CleanupView),
+    /// Đổi cách chọn thư mục rà soát (Tự động / Tùy chọn).
+    SetFolderMode(FolderMode),
+    /// Chế độ Tự động: quét cả thư mục con hay không.
+    SetScanSubfolders(bool),
+    /// Chế độ Tự động: bỏ một thư mục khỏi lần quét.
+    ExcludeAutoFolder(FolderId),
+    /// Chế độ Tự động: đưa lại các thư mục đã bỏ.
+    RestoreAutoFolders,
+    /// Tác vụ nền đã kiểm tra xong các file footage: (đường dẫn trong XML, nơi tìm thấy).
+    FilesLocated {
+        request: u64,
+        located: Vec<(PathBuf, Option<PathBuf>)>,
+    },
+    /// Bấm "Chọn lại…" ở dải báo thiếu file.
+    OpenRelink,
+    /// Bấm "Chọn thư mục…" trong hộp thoại chọn lại.
+    PickRelinkFolder,
+    /// Tìm file thiếu trong các thư mục này (kết quả hộp thoại, hoặc thả thư mục vào cửa sổ).
+    RelinkFolders(Vec<PathBuf>),
+    /// Tác vụ nền đã tìm xong: các cặp (đường dẫn cũ, đường dẫn mới).
+    FilesFound {
+        request: u64,
+        found: Vec<(PathBuf, PathBuf)>,
+    },
+    /// Bấm "Bỏ qua và quét": quét các thư mục đã tìm được.
+    SkipMissing,
+    /// Đóng hộp thoại chọn lại và bỏ lần quét đang chờ.
+    CancelRelink,
     /// Bấm "Thêm thư mục…" ở danh sách thư mục rà soát.
     PickScanFolder,
     /// Thêm thư mục rà soát (kết quả hộp thoại, hoặc thả thư mục vào cửa sổ).
@@ -103,7 +131,7 @@ pub enum UiEvent {
     ClipMoved(MoveJob, MoveOutcome),
     /// Bấm "Hủy" khi đang di chuyển.
     CancelMove,
-    /// Bấm "Mở" ở một thư mục `_ChuaSuDung` trong kết quả.
+    /// Bấm "Mở" ở một thư mục `Trash` trong kết quả.
     OpenHoldingDir(PathBuf),
 
     // --- Thông báo nổi ---

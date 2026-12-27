@@ -11,7 +11,7 @@ use crate::controller::Controller;
 use crate::effects::{self, Effect};
 use crate::events::UiEvent;
 use crate::state::{
-    AppState, ConvertRun, ExtendEdge, MoveRun, ScanRun, TimelineStatus,
+    AppState, ConvertRun, ExtendEdge, FolderMode, MoveRun, Page, ScanRun, TimelineStatus,
 };
 
 struct App {
@@ -231,7 +231,7 @@ fn unused_files_move_to_holding_with_their_companions() {
     };
     assert_eq!((report.moved, report.moved_files, report.failed), (3, 5, 0));
     for name in ["B.mp4", "B.xml", "B-proj.llc", "poster.jpg", "note.txt"] {
-        assert!(footage.join("_ChuaSuDung/day2").join(name).exists(), "{name}");
+        assert!(footage.join("Trash/day2").join(name).exists(), "{name}");
     }
     for gone in [&unused, &sidecar, &project, &poster, &note] {
         assert!(!gone.exists(), "{}", gone.display());
@@ -300,4 +300,197 @@ fn unreadable_timelines_say_why_and_conversion_waits_for_reading() {
         })
         .collect();
     assert_eq!(reasons, ["Chưa đọc được .drp", "File XML bị lỗi cú pháp"]);
+}
+
+/// Thư mục chế độ Tự động đang chọn, kèm số file video timeline dùng trong đó.
+fn auto_folders(app: &App) -> Vec<(PathBuf, usize)> {
+    app.state
+        .auto
+        .folders
+        .iter()
+        .map(|folder| (folder.path.clone(), folder.clips.unwrap_or(0)))
+        .collect()
+}
+
+/// Tên các clip chưa dùng của lần quét vừa xong, xếp theo tên.
+fn unused_names(app: &App) -> Vec<String> {
+    let ScanRun::Finished(report) = &app.state.scan else {
+        panic!("chưa quét xong: {}", app.state.status.text);
+    };
+    let mut names: Vec<String> = report.unused.iter().map(|clip| clip.name.clone()).collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn auto_mode_scans_the_folders_that_hold_the_footage() {
+    let scratch = Scratch::new("auto");
+    let first = scratch.file("project/card1/A.mp4", "video");
+    let second = scratch.file("project/card2/B.mp4", "video");
+    let music = scratch.file("library/music/song.wav", "audio");
+    let logo = scratch.file("library/graphics/logo.png", "ảnh");
+    scratch.file("project/card1/extra.mp4", "video");
+    scratch.file("project/card1/sub/deep.mp4", "video");
+    scratch.file("library/music/other.wav", "audio");
+    scratch.file("library/graphics/other.png", "ảnh");
+    let xml = scratch.file(
+        "project/a.xml",
+        &timeline_xml(&[
+            (&first, 0, 25),
+            (&second, 0, 25),
+            (&music, 0, 25),
+            (&logo, 0, 25),
+        ]),
+    );
+    let card1 = scratch.0.join("project/card1");
+    let card2 = scratch.0.join("project/card2");
+
+    let mut app = App::new();
+    assert_eq!(app.state.folder_mode, FolderMode::Auto);
+    app.send(UiEvent::DropPaths(vec![xml]));
+    // Đọc xong timeline là có danh sách ngay; thư mục chỉ có nhạc, ảnh thì không lấy.
+    assert_eq!(auto_folders(&app), [(card1.clone(), 1), (card2.clone(), 1)]);
+    assert!(app.state.auto.missing.is_empty());
+
+    app.send(UiEvent::StartScan);
+    assert_eq!(unused_names(&app), ["extra.mp4"]);
+
+    app.send(UiEvent::SetScanSubfolders(true));
+    assert!(
+        matches!(app.state.scan, ScanRun::Idle),
+        "đổi cách quét thì bỏ kết quả cũ"
+    );
+    app.send(UiEvent::StartScan);
+    assert_eq!(unused_names(&app), ["deep.mp4", "extra.mp4"]);
+
+    // Bỏ một thư mục thì không quét nó nữa; khôi phục thì có lại.
+    let id = app.state.auto.folders[0].id;
+    app.send(UiEvent::ExcludeAutoFolder(id));
+    assert_eq!(auto_folders(&app), [(card2.clone(), 1)]);
+    app.send(UiEvent::StartScan);
+    assert_eq!(unused_names(&app), Vec::<String>::new());
+    app.send(UiEvent::RestoreAutoFolders);
+    assert_eq!(auto_folders(&app), [(card1.clone(), 1), (card2, 1)]);
+
+    app.send(UiEvent::StartScan);
+    app.send(UiEvent::RequestMove);
+    app.send(UiEvent::ConfirmMove);
+    assert!(card1.join("Trash/extra.mp4").exists());
+    assert!(card1.join("Trash/sub/deep.mp4").exists());
+    assert!(first.exists());
+}
+
+#[test]
+fn missing_footage_is_relinked_before_scanning() {
+    let scratch = Scratch::new("relink");
+    // Timeline ghi đường dẫn cũ; footage đã được chuyển sang `moved/`.
+    let old_a = scratch.0.join("old/card1/C0001.mp4");
+    let old_b = scratch.0.join("old/card2/C0001.mp4");
+    let new_a = scratch.file("moved/card1/C0001.mp4", "video");
+    let new_b = scratch.file("moved/card2/C0001.mp4", "video");
+    scratch.file("moved/card2/C0002.mp4", "video");
+    let xml = scratch.file("a.xml", &timeline_xml(&[(&old_a, 0, 25), (&old_b, 0, 25)]));
+
+    let mut app = App::new();
+    app.send(UiEvent::SelectPage(Page::Cleanup));
+    app.send(UiEvent::DropPaths(vec![xml]));
+    assert_eq!(app.state.auto.missing, [old_a, old_b]);
+    assert!(!app.state.auto.relinking, "chưa bấm quét thì chưa hỏi");
+
+    app.send(UiEvent::StartScan);
+    assert!(app.state.auto.relinking);
+    assert!(matches!(app.state.scan, ScanRun::Idle));
+
+    // Thả thư mục vào cửa sổ khi đang hỏi thì đó là nơi để tìm.
+    app.send(UiEvent::DropPaths(vec![scratch.0.join("moved")]));
+    assert!(!app.state.auto.relinking);
+    assert!(app.state.auto.missing.is_empty());
+    assert_eq!(app.state.folder_mode, FolderMode::Auto);
+    assert!(app.state.folders.is_empty());
+    assert_eq!(unused_names(&app), ["C0002.mp4"]);
+    assert!(new_a.exists() && new_b.exists());
+}
+
+#[test]
+fn missing_footage_can_be_skipped_or_the_scan_dropped() {
+    let scratch = Scratch::new("skip");
+    let used = scratch.file("footage/A.mp4", "video");
+    scratch.file("footage/B.mp4", "video");
+    let gone = scratch.0.join("gone/C.mp4");
+    let xml = scratch.file("a.xml", &timeline_xml(&[(&used, 0, 25), (&gone, 0, 25)]));
+
+    let mut app = App::new();
+    app.send(UiEvent::SelectPage(Page::Cleanup));
+    app.send(UiEvent::DropPaths(vec![xml]));
+    app.send(UiEvent::StartScan);
+    assert!(app.state.auto.relinking);
+    app.send(UiEvent::CancelRelink);
+    assert!(!app.state.auto.relinking && !app.state.auto.scan_after);
+    assert!(matches!(app.state.scan, ScanRun::Idle));
+
+    app.send(UiEvent::StartScan);
+    app.send(UiEvent::RelinkFolders(vec![scratch.0.join("footage")]));
+    assert!(app.state.auto.relinking, "không có C.mp4 thì vẫn hỏi");
+    assert_eq!(
+        app.state.status.text,
+        "Không tìm thấy file cần tìm trong thư mục vừa chọn"
+    );
+    app.send(UiEvent::SkipMissing);
+    assert!(!app.state.auto.relinking);
+    assert_eq!(unused_names(&app), ["B.mp4"]);
+}
+
+#[test]
+fn adding_a_folder_by_hand_switches_to_manual_mode() {
+    let scratch = Scratch::new("modes");
+    let used = scratch.file("footage/A.mp4", "video");
+    scratch.file("other/B.mp4", "video");
+    let xml = scratch.file("a.xml", &timeline_xml(&[(&used, 0, 25)]));
+
+    let mut app = App::new();
+    app.send(UiEvent::DropPaths(vec![xml]));
+    app.send(UiEvent::AddScanFolders(vec![scratch.0.join("other")]));
+    assert_eq!(app.state.folder_mode, FolderMode::Manual);
+    app.send(UiEvent::StartScan);
+    assert_eq!(unused_names(&app), ["B.mp4"]);
+
+    app.send(UiEvent::SetFolderMode(FolderMode::Auto));
+    assert!(matches!(app.state.scan, ScanRun::Idle));
+    assert_eq!(auto_folders(&app), [(scratch.0.join("footage"), 1)]);
+    // Danh sách tự thêm vẫn còn khi quay lại.
+    app.send(UiEvent::SetFolderMode(FolderMode::Manual));
+    assert_eq!(app.state.folders.len(), 1);
+
+    app.send(UiEvent::SetFolderMode(FolderMode::Auto));
+    app.send(UiEvent::ClearTimelines);
+    assert!(app.state.auto.folders.is_empty());
+}
+
+#[test]
+fn nothing_can_move_while_a_rescan_is_still_locating_footage() {
+    let scratch = Scratch::new("rescan");
+    let used = scratch.file("footage/A.mp4", "video");
+    scratch.file("footage/B.mp4", "video");
+    let xml = scratch.file("a.xml", &timeline_xml(&[(&used, 0, 25)]));
+
+    let mut app = App::new();
+    app.send(UiEvent::DropPaths(vec![xml]));
+    app.send(UiEvent::StartScan);
+    assert_eq!(unused_names(&app), ["B.mp4"]);
+
+    // Bấm quét lại nhưng chưa chạy việc nền: danh sách cũ chưa được dùng để chuyển file.
+    let pending = app.controller.handle(&mut app.state, UiEvent::StartScan);
+    assert_eq!(pending.len(), 1);
+    app.send(UiEvent::RequestMove);
+    assert!(!app.state.review.confirming);
+    assert_eq!(app.state.status.text, "Đang tìm file footage…");
+
+    // Footage bị chuyển đi trong lúc đó: hỏi chọn lại, không quét theo danh sách cũ.
+    fs::rename(&used, scratch.0.join("footage/A-renamed.mp4")).expect("đổi tên");
+    for effect in pending {
+        let event = effects::perform(effect, app.backend.as_ref()).expect("có kết quả");
+        app.send(event);
+    }
+    assert!(app.state.auto.relinking);
+    assert!(matches!(app.state.scan, ScanRun::Idle));
 }

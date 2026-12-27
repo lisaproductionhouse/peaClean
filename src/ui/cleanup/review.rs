@@ -91,7 +91,7 @@ pub fn render(
     };
 
     if report.unused.is_empty() {
-        // Danh sách trống có thể do đã chuyển hết vào `_ChuaSuDung`, hoặc do vốn không có clip thừa.
+        // Danh sách trống có thể do đã chuyển hết vào `Trash`, hoặc do vốn không có clip thừa.
         let moved_some = matches!(&state.move_run, MoveRun::Finished(done) if done.moved > 0);
         let (title, text) = if report.cancelled {
             (
@@ -101,7 +101,7 @@ pub fn render(
         } else if moved_some {
             (
                 "Đã dọn xong",
-                "Các clip được chọn đã được chuyển vào thư mục _ChuaSuDung, không còn clip nào chờ xử lý.",
+                "Các clip được chọn đã được chuyển vào thư mục Trash, không còn clip nào chờ xử lý.",
             )
         } else {
             (

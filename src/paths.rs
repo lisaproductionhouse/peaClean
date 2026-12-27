@@ -2,7 +2,7 @@
 //! hay kiểu dấu gạch (`\` hay `/`), vì đường dẫn trong XML và đường dẫn quét được thường
 //! khác kiểu nhau (ví dụ XML ghi `D:\Footage\A.mov`, hộp thoại trả về `d:/footage/a.mov`).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Dạng chuẩn để so sánh: chữ thường, dùng dấu `/`, bỏ dấu `/` ở cuối.
 pub fn normalize(path: &Path) -> String {
@@ -11,6 +11,13 @@ pub fn normalize(path: &Path) -> String {
         text.pop();
     }
     text
+}
+
+/// Thư mục người dùng (`%USERPROFILE%` trên Windows, `$HOME` ở hệ điều hành khác).
+pub fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
 }
 
 /// Tên file viết thường (không kèm thư mục); rỗng nếu đường dẫn không có tên file.

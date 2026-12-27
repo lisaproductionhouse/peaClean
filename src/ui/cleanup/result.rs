@@ -1,7 +1,7 @@
-//! GÓC NHÌN "KẾT QUẢ" của trang Dọn dẹp clip: kết quả di chuyển vào thư mục `_ChuaSuDung`.
+//! GÓC NHÌN "KẾT QUẢ" của trang Dọn dẹp clip: kết quả di chuyển vào thư mục `Trash`.
 //!
 //! Hiện số clip và file đã chuyển, dung lượng đã giải phóng khỏi thư mục gốc, các lỗi (nếu có),
-//! và danh sách thư mục `_ChuaSuDung` đã nhận file kèm nút mở nhanh để người dùng tự kiểm tra
+//! và danh sách thư mục `Trash` đã nhận file kèm nút mở nhanh để người dùng tự kiểm tra
 //! lại lần cuối. Ứng dụng không xóa file nên mọi thứ vẫn còn nguyên trong các thư mục đó.
 
 use gpui_kit::component::button::Button;
@@ -88,7 +88,7 @@ fn idle_card(p: &Palette) -> impl IntoElement {
                     .text_center()
                     .text_size(px(12.))
                     .text_color(p.text_muted)
-                    .child("Chọn các clip ở tab Clip thừa rồi bấm “Di chuyển file”. File được chuyển vào thư mục _ChuaSuDung, không bị xóa."),
+                    .child("Chọn các clip ở tab Clip thừa rồi bấm “Di chuyển file”. File được chuyển vào thư mục Trash, không bị xóa."),
             ),
     )
 }
@@ -175,7 +175,7 @@ fn run_view(
     view
 }
 
-/// Một thư mục `_ChuaSuDung` đã nhận file, kèm nút mở nhanh.
+/// Một thư mục `Trash` đã nhận file, kèm nút mở nhanh.
 fn holding_row(
     index: usize,
     dir: &HoldingDir,

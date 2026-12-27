@@ -4,7 +4,7 @@ Công cụ desktop hỗ trợ hậu kỳ dựng phim từ DaVinci Resolve, viế
 Hai việc chính, đều dựa trên các file timeline đã nạp:
 
 1. Xuất file `.llc` cho LosslessCut từ những đoạn footage thực sự được dùng.
-2. Tìm clip quay thừa và chuyển vào khu vực chờ xóa an toàn (`_ChuaSuDung`).
+2. Tìm clip quay thừa và chuyển vào khu vực chờ xóa an toàn (`Trash`).
 
 **Trạng thái:** giao diện GPUI đã nối với lõi xử lý thật (chuyển từ bản egui): đọc FCP7 XML,
 ghi `.llc`, duyệt thư mục và chuyển file đều đụng tới đĩa thật, chạy ở luồng nền.
@@ -36,7 +36,8 @@ Thử ngay:
    được khôi phục, còn danh sách timeline và thư mục thì bắt đầu trống.
 3. Trang Chuyển đổi LLC: tab Xem trước (danh sách ảo hóa), bấm Chuyển đổi. Khi xong có thông báo
    nổi ở góc dưới phải.
-4. Trang Dọn dẹp clip: thêm thư mục, quét, chọn lọc ở tab Clip thừa, di chuyển.
+4. Trang Dọn dẹp clip: xem thư mục được tìm tự động (hoặc chọn "Tùy chọn" rồi tự thêm), quét, chọn
+   lọc ở tab Clip thừa, di chuyển.
 5. Thử các phím tắt bên dưới.
 
 ## Phím tắt
@@ -47,7 +48,7 @@ Thử ngay:
 | Ctrl/Cmd + 2     | trang Dọn dẹp clip                                               |
 | Ctrl/Cmd + O     | thêm file timeline                                               |
 | Ctrl/Cmd + Enter | việc chính của trang (Chuyển đổi, Quét, hoặc mở bước Di chuyển)  |
-| Esc              | hủy việc đang chạy, hoặc thoát bước xác nhận di chuyển           |
+| Esc              | hủy việc đang chạy, đóng hộp thoại chọn lại, hoặc thoát bước xác nhận |
 
 Bước "Xác nhận di chuyển" cố ý không có phím tắt: phải bấm chuột.
 
@@ -70,7 +71,7 @@ src/
 ├─ state.rs         DỮ LIỆU HIỂN THỊ (thuần Rust, không GPUI)
 ├─ events.rs        SỰ KIỆN TƯƠNG TÁC (UiEvent)
 ├─ plan.rs          kế hoạch xuất .llc: gộp clip, cộng khoảng an toàn, gộp đoạn, đánh giá bộ lọc
-├─ cleanup.rs       logic dọn dẹp: thư mục lồng nhau, quét, đối chiếu clip đã dùng, việc di chuyển
+├─ cleanup.rs       logic dọn dẹp: thư mục tự động, lồng nhau, quét, đối chiếu clip đã dùng, di chuyển
 ├─ paths.rs         so khớp đường dẫn không phụ thuộc hoa/thường và kiểu dấu gạch
 ├─ controller.rs    xử lý sự kiện: cập nhật state, giao việc nặng
 ├─ backend/
@@ -82,14 +83,15 @@ src/
 │  ├─ pathurl.rs    đổi `pathurl` trong XML ra đường dẫn hệ điều hành
 │  ├─ llc.rs        nội dung và ghi file `.llc`
 │  ├─ scan.rs       liệt kê mọi file, gắn file đi kèm vào video/audio/ảnh
-│  └─ mover.rs      chuyển clip vào `_ChuaSuDung` (không ghi đè, lỗi giữa chừng thì hoàn lại)
+│  ├─ locate.rs     kiểm tra file footage còn không, tìm lại (relink) trong thư mục được chọn
+│  └─ mover.rs      chuyển clip vào `Trash` (không ghi đè, lỗi giữa chừng thì hoàn lại)
 ├─ theme.rs         bảng màu "Graphite & Pea" + áp vào theme GPUI Kit
 └─ ui/              THÀNH PHẦN GIAO DIỆN
    ├─ mod.rs            `send` / `emit`: phát UiEvent từ giao diện
    ├─ source_panel.rs   cột trái: logo + phiên bản, nạp Timeline XML dùng chung, dòng trạng thái
    ├─ workspace.rs      cột phải: định tuyến trang, tiêu đề, hàng tab, dải nguồn, khung cuộn
    ├─ convert/          trang Chuyển đổi LLC (mod, config, preview, result)
-   ├─ cleanup/          trang Dọn dẹp clip (mod, folders, review, result)
+   ├─ cleanup/          trang Dọn dẹp clip (mod, folders, relink, review, result)
    ├─ page_bar.rs       hai nút chuyển trang (đầu cột trái)
    ├─ toasts.rs         thông báo nổi
    ├─ widgets.rs        mảnh nhỏ dùng lại (logo, badge, thẻ, tab, chip, tiến trình...)
@@ -114,10 +116,25 @@ Quy tắc ứng dụng nằm trong Rust thuần:
   báo (cố ý thận trọng, thà bỏ sót một clip thừa còn hơn đánh dấu nhầm một clip đang dùng). Chuỗi ảnh
   (`shot.[0001-0100].exr`, hoặc file `.dpx` `.exr` `.cin` `.tga` đánh số) được giữ cả chuỗi. File
   timeline đang nạp không bao giờ bị đề xuất; `.llc` đi theo clip của nó. Mỗi mục được chuyển vào
-  `<thư mục rà soát>/_ChuaSuDung/<đường dẫn con ban đầu>` cùng file đi kèm; không bao giờ xóa file.
+  `<thư mục rà soát>/Trash/<đường dẫn con ban đầu>` cùng file đi kèm; không bao giờ xóa file.
+  Thư mục `Trash` (và `_ChuaSuDung` của bản trước) không được quét.
 
 Hai danh sách dài (Xem trước, Clip thừa) dùng `uniform_list`: chỉ vẽ dòng đang nhìn thấy, mỗi dòng
 phải cao đúng `ROW_HEIGHT`.
+
+## Thư mục rà soát
+
+Trang Dọn dẹp clip có hai chế độ, mặc định là Tự động:
+
+- **Tự động:** quét các thư mục chứa file video mà timeline dùng (theo đường dẫn trong XML). Audio và
+  ảnh tĩnh không tính khi tìm thư mục. Gốc ổ đĩa, thư mục người dùng và thư mục chung (Desktop,
+  Documents, Downloads, Movies, Music, Pictures, Videos) không được quét tự động. Thư mục con chỉ được
+  quét khi bật "Gồm thư mục con". Có thể bỏ từng thư mục khỏi lần quét.
+- File không còn ở chỗ cũ: bấm quét thì hộp thoại chọn lại hiện ra. Chọn hoặc thả thư mục đang chứa
+  file; file được tìm theo tên (gồm thư mục con), trùng tên thì ưu tiên đường dẫn giống đường dẫn cũ
+  nhất. "Bỏ qua và quét" chỉ quét các thư mục đã tìm được. Việc chọn lại chỉ áp dụng cho Dọn dẹp clip.
+- **Tùy chọn:** tự thêm thư mục như trước; thư mục con luôn được quét. Thả thư mục vào trang Dọn dẹp
+  clip cũng chuyển sang chế độ này.
 
 ## Việc nền và an toàn dữ liệu
 

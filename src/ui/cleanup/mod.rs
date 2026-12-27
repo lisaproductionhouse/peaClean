@@ -1,18 +1,21 @@
 //! TRANG "DỌN DẸP CLIP" (Tính năng 2).
 //!
 //! Ba góc nhìn, chuyển bằng thanh tab ở đầu trang (giống trang Chuyển đổi LLC):
-//! - Thư mục (`folders`): chọn thư mục footage cần rà soát, quét và xem tóm tắt kết quả.
+//! - Thư mục (`folders`): thư mục footage cần rà soát (tự tìm từ XML, hoặc tự thêm), quét và xem
+//!   tóm tắt kết quả. Hộp thoại chọn lại file thiếu nằm ở `relink`.
 //! - Clip thừa (`review`): danh sách xem trước để chọn lọc; chiếm toàn bộ chiều cao còn lại.
-//! - Kết quả (`result`): kết quả di chuyển vào thư mục `_ChuaSuDung`.
+//! - Kết quả (`result`): kết quả di chuyển vào thư mục `Trash`.
 //!
 //! Thanh hành động ở đáy cột luôn hiện và đổi theo hoàn cảnh: "Quét và so sánh" khi chưa quét,
 //! "Di chuyển file" khi đã có kết quả quét, một bước xác nhận riêng trước khi di chuyển, tiến trình
-//! kèm "Hủy" khi đang chạy. Ứng dụng không bao giờ xóa file: mọi thứ chỉ được chuyển vào `_ChuaSuDung`.
+//! kèm "Hủy" khi đang chạy. Ứng dụng không bao giờ xóa file: mọi thứ chỉ được chuyển vào `Trash`.
 
 mod folders;
+mod relink;
 mod result;
 mod review;
 
+pub use relink::render as relink_dialog;
 pub use review::CleanupInputs;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -24,7 +27,7 @@ use crate::app::AppRoot;
 use crate::cleanup::{self, HOLDING_DIR};
 use crate::events::UiEvent;
 use crate::plan::format_size;
-use crate::state::{AppState, CleanupView, MoveRun, Page, ScanReport, ScanRun};
+use crate::state::{AppState, CleanupView, FolderMode, MoveRun, Page, ScanReport, ScanRun};
 use crate::theme::Palette;
 use crate::ui::icons::{icon, Glyph};
 use crate::ui::{send, widgets, workspace};
@@ -165,7 +168,7 @@ fn action_bar(state: &AppState, p: &Palette, cx: &mut Context<AppRoot>) -> impl 
                         Button::new("open-holding-bar")
                             .outline()
                             .icon(icon(Glyph::FolderOpen))
-                            .label("Mở thư mục _ChuaSuDung")
+                            .label("Mở thư mục Trash")
                             .on_click(send::<ClickEvent>(cx, UiEvent::OpenHoldingDir(dir))),
                     )
                 })
@@ -219,7 +222,7 @@ fn fraction(done: usize, total: usize) -> f32 {
     }
 }
 
-/// Thư mục `_ChuaSuDung` duy nhất của lần di chuyển gần nhất (nếu chỉ có một); nhiều thư mục thì
+/// Thư mục `Trash` duy nhất của lần di chuyển gần nhất (nếu chỉ có một); nhiều thư mục thì
 /// người dùng mở từng cái ở góc nhìn Kết quả.
 fn single_holding(state: &AppState) -> Option<std::path::PathBuf> {
     match &state.move_run {
@@ -284,10 +287,18 @@ fn status_text(
         },
         None => match scan_blocker {
             Some(reason) => (reason.to_string(), p.text_muted),
-            None => (
-                format!("Sẵn sàng quét {} thư mục", state.folders.len()),
-                p.text,
-            ),
+            None => {
+                let folders = state.scan_folders().len();
+                let missing = state.auto.missing.len();
+                if state.folder_mode == FolderMode::Auto && missing > 0 {
+                    (
+                        format!("{folders} thư mục, còn {missing} file video chưa tìm thấy"),
+                        p.warning,
+                    )
+                } else {
+                    (format!("Sẵn sàng quét {folders} thư mục"), p.text)
+                }
+            }
         },
     };
 
