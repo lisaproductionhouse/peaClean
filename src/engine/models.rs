@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 /// Một khoảng thời gian (đã áp dụng padding "Extension In/Out") trích xuất
 /// từ một `<clipitem>` trong Timeline XML, gắn với tên file media nguồn.
 ///
@@ -37,4 +39,13 @@ pub struct FileInfo {
     pub native_fps: f64,
     pub pathurl: Option<String>,
     pub duration_seconds: Option<f64>,
+}
+
+/// Một đoạn `[start, end]` (giây trên file gốc) mà timeline dùng, chung cho mọi định dạng.
+#[derive(Debug)]
+pub struct SourceRange {
+    pub source: PathBuf,
+    pub start: f64,
+    pub end: f64,
+    pub total_secs: Option<f64>,
 }

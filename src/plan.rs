@@ -101,7 +101,8 @@ pub fn merged_clips(state: &AppState) -> Vec<ClipFacts> {
     for clip in state
         .timelines
         .iter()
-        .flat_map(|timeline| timeline.clips.iter())
+        .flat_map(|timeline| timeline.included())
+        .flat_map(|sequence| sequence.clips.iter())
     {
         let key = paths::normalize(&clip.source);
         match index.get(&key) {
@@ -306,8 +307,33 @@ pub fn prepare(state: &AppState) -> Result<Prepared, &'static str> {
         log: Vec::new(),
     };
 
-    // Cảnh báo và ghi chú khi đọc XML đứng đầu nhật ký.
-    for line in state.timelines.iter().flat_map(|timeline| timeline.notes.iter()) {
+    // Timeline bị bỏ chọn: ghi rõ để người dùng không nhầm kết quả là của cả dự án.
+    let excluded: Vec<&str> = state
+        .timelines
+        .iter()
+        .flat_map(|timeline| &timeline.sequences)
+        .filter(|sequence| !sequence.included)
+        .map(|sequence| sequence.name.as_str())
+        .collect();
+    if !excluded.is_empty() {
+        push_log(
+            &mut prepared.log,
+            Tone::Info,
+            format!(
+                "Không tính {} timeline đã bỏ chọn: {}",
+                excluded.len(),
+                excluded.join(", ")
+            ),
+        );
+    }
+
+    // Cảnh báo và ghi chú khi đọc timeline đứng đầu nhật ký.
+    for line in state
+        .timelines
+        .iter()
+        .flat_map(|timeline| timeline.included())
+        .flat_map(|sequence| sequence.notes.iter())
+    {
         if matches!(line.tone, Tone::Warning | Tone::Danger) {
             prepared.warnings += 1;
         }

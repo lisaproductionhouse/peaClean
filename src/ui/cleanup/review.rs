@@ -166,7 +166,7 @@ pub fn render(
                 .text_size(px(12.))
                 .text_color(p.warning)
                 .child(format!(
-                    "Hơn một nửa số file media ({:.0}%) bị đánh dấu chưa dùng. Hãy kiểm tra đã nạp đủ file XML của mọi timeline chưa trước khi dọn.",
+                    "Hơn một nửa số file media ({:.0}%) bị đánh dấu chưa dùng. Hãy kiểm tra đã nạp và chọn đủ mọi timeline chưa trước khi dọn.",
                     report.unused_ratio() * 100.0
                 )),
         );
@@ -388,7 +388,7 @@ fn review_row(
                 UiEvent::ToggleUnused(index, !selected),
             ))
         })
-        .child(checkbox(selected, p))
+        .child(widgets::checkbox(selected, COL_CHECK, p))
         .child(
             div()
                 .flex_1()
@@ -416,24 +416,6 @@ fn review_row(
                 .text_color(p.text_muted)
                 .child(format_size(clip.total_mb())),
         )
-}
-
-/// Ô tích chọn tự vẽ: nền xanh kèm dấu tích khi được chọn.
-fn checkbox(selected: bool, p: &Palette) -> Div {
-    let base = h_flex()
-        .flex_none()
-        .size(px(COL_CHECK))
-        .justify_center()
-        .rounded(px(4.))
-        .border_1();
-
-    if selected {
-        base.border_color(p.accent)
-            .bg(p.accent)
-            .child(icon(Glyph::Check).size(px(11.)).text_color(p.on_accent))
-    } else {
-        base.border_color(p.border_strong).bg(p.inset)
-    }
 }
 
 /// Hai thành phần cuối của thư mục chứa clip, ví dụ `Cam_A/Day1`.

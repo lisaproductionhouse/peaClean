@@ -1,7 +1,9 @@
-//! CỘT NGUỒN (cột trái): điều hướng và khu vực nạp Timeline XML dùng chung cho cả hai tính năng.
+//! CỘT NGUỒN (cột trái): điều hướng và khu vực nạp timeline (XML, `.drp`) dùng chung cho cả hai
+//! tính năng.
 //!
 //! Từ trên xuống: logo + số phiên bản, hai nút chuyển trang (`page_bar`), tiêu đề + nút
-//! "Xóa tất cả", khung thả file, danh sách file đã nạp, và dòng trạng thái gần nhất ở đáy cột.
+//! "Xóa tất cả", khung thả file, danh sách file đã nạp (dự án nhiều timeline có thêm ô chọn
+//! từng timeline bên dưới), và dòng trạng thái gần nhất ở đáy cột.
 //! Việc thả file thật được bắt ở view gốc (`AppRoot::render`); khung thả file ở đây chỉ
 //! đổi màu khi có file đang được kéo qua.
 
@@ -12,7 +14,9 @@ use gpui_kit::*;
 
 use crate::app::AppRoot;
 use crate::events::UiEvent;
-use crate::state::{AppState, TimelineEntry, TimelineStatus, APP_VERSION};
+use crate::state::{
+    AppState, SequenceFacts, TimelineEntry, TimelineId, TimelineStatus, APP_VERSION,
+};
 use crate::theme::Palette;
 use crate::ui::icons::{icon, Glyph};
 use crate::ui::{page_bar, send, widgets};
@@ -129,7 +133,7 @@ fn section_header(state: &AppState, p: &Palette, cx: &mut Context<AppRoot>) -> i
             div()
                 .text_size(px(13.))
                 .font_weight(FontWeight::SEMIBOLD)
-                .child("Timeline XML"),
+                .child("Timeline"),
         )
         .when(count > 0, |this| {
             this.child(widgets::badge(count.to_string(), p.text_muted, p.raised))
@@ -218,12 +222,15 @@ fn ruler(color: Hsla) -> impl IntoElement {
 fn timeline_list(state: &AppState, p: &Palette, cx: &mut Context<AppRoot>) -> impl IntoElement {
     let empty = state.timelines.is_empty();
 
-    let rows: Vec<AnyElement> = state
-        .timelines
-        .iter()
-        .enumerate()
-        .map(|(index, entry)| timeline_row(index, entry, p, cx).into_any_element())
-        .collect();
+    let mut rows: Vec<AnyElement> = Vec::new();
+    for (index, entry) in state.timelines.iter().enumerate() {
+        rows.push(timeline_row(index, entry, p, cx).into_any_element());
+        if entry.sequences.len() > 1 {
+            for (position, sequence) in entry.sequences.iter().enumerate() {
+                rows.push(sequence_row(entry.id, position, sequence, p, cx).into_any_element());
+            }
+        }
+    }
 
     v_flex()
         .id("timeline-list")
@@ -322,5 +329,57 @@ fn timeline_row(
                 .icon(icon(Glyph::Close))
                 .tooltip("Xóa khỏi danh sách")
                 .on_click(send::<ClickEvent>(cx, UiEvent::RemoveTimeline(entry.id))),
+        )
+}
+
+/// Một timeline trong dự án `.drp`: bấm cả hàng để tính hoặc bỏ. Thụt vào cho thẳng với tên file.
+fn sequence_row(
+    id: TimelineId,
+    position: usize,
+    sequence: &SequenceFacts,
+    p: &Palette,
+    cx: &mut Context<AppRoot>,
+) -> impl IntoElement {
+    let hover_bg = p.hover;
+    let name_color = if sequence.included {
+        p.text
+    } else {
+        p.text_muted
+    };
+
+    h_flex()
+        .id(SharedString::from(format!(
+            "sequence-row-{}-{position}",
+            id.0
+        )))
+        .flex_none()
+        .w_full()
+        .gap(px(8.))
+        .pl(px(47.))
+        .pr(px(10.))
+        .py(px(3.))
+        .rounded(px(6.))
+        .cursor_pointer()
+        .hover(move |style| style.bg(hover_bg))
+        .on_click(send::<ClickEvent>(
+            cx,
+            UiEvent::ToggleSequence(id, position),
+        ))
+        .child(widgets::checkbox(sequence.included, 14., p))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(px(12.5))
+                .text_color(name_color)
+                .child(sequence.name.clone()),
+        )
+        .child(
+            div()
+                .flex_none()
+                .text_size(px(11.5))
+                .text_color(p.text_muted)
+                .child(format!("{} clip", sequence.clips.len())),
         )
 }

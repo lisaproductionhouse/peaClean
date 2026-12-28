@@ -11,6 +11,10 @@ publish = false
 gpui-kit = "=0.13.0"
 # Đọc FCP7 XML do DaVinci Resolve xuất (thuần Rust, chỉ đọc).
 roxmltree = "0.20"
+# Đọc dự án DaVinci Resolve (.drp): file ZIP, trong đó có blob nén zstd (cả hai thuần Rust).
+# Backend deflate (`rust_backend` của flate2) đã có sẵn trong cây phụ thuộc của GPUI.
+ruzstd = "0.9"
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 
 [profile.release]
 lto = "thin"

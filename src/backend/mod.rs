@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::state::{ClipFacts, ExportJob, LogLine, MediaFile, MoveJob};
+use crate::state::{ExportJob, MediaFile, MoveJob, SequenceFacts};
 
 pub mod real;
 
@@ -15,15 +15,8 @@ pub use real::RealBackend;
 /// Kết quả kiểm tra một file timeline.
 #[derive(Clone, Debug)]
 pub enum TimelineInspection {
-    /// File hợp lệ, kèm dữ kiện của mọi clip tìm thấy trong timeline.
-    Valid {
-        clips: Vec<ClipFacts>,
-        /// Mọi file media được khai báo trong timeline (kể cả audio, timeline lồng): trang Dọn
-        /// dẹp coi chúng là đã dùng.
-        referenced: Vec<PathBuf>,
-        /// Cảnh báo và ghi chú khi đọc file, hiện trong nhật ký chuyển đổi.
-        notes: Vec<LogLine>,
-    },
+    /// File hợp lệ, kèm dữ kiện của từng timeline trong file (XML có đúng một).
+    Valid { sequences: Vec<SequenceFacts> },
     /// File không dùng được; `reason` là một dòng tiếng Việt hiển thị cho người dùng.
     Invalid { reason: String },
 }
@@ -53,8 +46,9 @@ pub trait Backend: Send + Sync {
         false
     }
 
-    /// Mở và kiểm tra một file timeline, trả về `ClipFacts` của từng clip được dùng: các đoạn
-    /// trên timeline, dung lượng và thời lượng file gốc, và file gốc có tồn tại hay không.
+    /// Mở và kiểm tra một file timeline (XML hoặc dự án `.drp`), trả về dữ kiện của từng clip
+    /// được dùng: các đoạn trên timeline, dung lượng và thời lượng file gốc, và file gốc có tồn
+    /// tại hay không.
     fn inspect_timeline(&self, path: &Path) -> TimelineInspection;
 
     /// Ghi file `.llc` của LosslessCut tại `job.output` với các đoạn `job.segments`; báo

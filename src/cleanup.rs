@@ -35,7 +35,7 @@ const SHARED_DIRS: &[&str] = &[
 ];
 
 /// Tỷ lệ video/audio/ảnh "chưa dùng" vượt mức này thì cảnh báo người dùng kiểm tra đã nạp đủ
-/// XML chưa.
+/// timeline chưa.
 pub const UNUSED_WARN_RATIO: f64 = 0.5;
 
 /// Các cặp (cha, con) trong danh sách: thư mục cha chứa thư mục con.
@@ -70,11 +70,13 @@ pub fn is_holding_dir(name: &str) -> bool {
 pub fn footage_files(state: &AppState) -> Vec<PathBuf> {
     let mut seen = HashSet::new();
     let mut files = Vec::new();
-    for timeline in &state.timelines {
-        for clip in &timeline.clips {
-            if is_footage(&clip.source) && seen.insert(paths::normalize(&clip.source)) {
-                files.push(clip.source.clone());
-            }
+    let sequences = state
+        .timelines
+        .iter()
+        .flat_map(|timeline| timeline.included());
+    for clip in sequences.flat_map(|sequence| &sequence.clips) {
+        if is_footage(&clip.source) && seen.insert(paths::normalize(&clip.source)) {
+            files.push(clip.source.clone());
         }
     }
     files
@@ -194,17 +196,19 @@ pub fn blocker(state: &AppState) -> Option<&'static str> {
     }
 }
 
-/// Tập mọi file mà các timeline đã nạp sử dụng: clip trên track video, mọi file khác được khai
-/// báo trong XML (audio, timeline lồng...), và chính các file timeline (không bao giờ bị chuyển).
+/// Tập mọi file mà các timeline đang tính sử dụng: clip trên track video, mọi file khác được khai
+/// báo trong timeline (audio, timeline lồng...), và chính các file đã nạp (không bao giờ bị chuyển).
 pub fn used_set(state: &AppState) -> UsedSet {
     let mut used = UsedSet::default();
     for timeline in &state.timelines {
         used.insert(&timeline.path);
-        for clip in &timeline.clips {
-            used.insert(&clip.source);
-        }
-        for file in &timeline.referenced {
-            used.insert(file);
+        for sequence in timeline.included() {
+            for clip in &sequence.clips {
+                used.insert(&clip.source);
+            }
+            for file in &sequence.referenced {
+                used.insert(file);
+            }
         }
     }
     used

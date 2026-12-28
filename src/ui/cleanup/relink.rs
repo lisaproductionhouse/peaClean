@@ -60,7 +60,7 @@ pub fn render(state: &AppState, p: &Palette, cx: &mut Context<AppRoot>) -> Optio
                         .text_size(px(12.))
                         .text_color(p.text_muted)
                         .child(format!(
-                            "{} file video ghi trong XML không còn ở chỗ cũ.",
+                            "{} file video ghi trong timeline không còn ở chỗ cũ.",
                             state.auto.missing.len()
                         )),
                 ),

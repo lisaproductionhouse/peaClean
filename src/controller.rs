@@ -27,6 +27,8 @@ use crate::state::{
 };
 
 const BUSY_MOVING: &str = "Đang di chuyển file: đợi xong hoặc bấm Hủy trước khi đổi timeline";
+const LAST_SEQUENCE: &str =
+    "Cần giữ ít nhất một timeline; muốn bỏ cả file thì xóa nó khỏi danh sách";
 const BUSY_SCANNING: &str = "Đang quét: hãy đợi quét xong hoặc hủy trước khi đổi danh sách thư mục";
 const NO_FOOTAGE_FOLDER: &str = "Chưa tìm được thư mục footage nào để quét";
 
@@ -69,6 +71,7 @@ impl Controller {
             UiEvent::DropPaths(paths) => self.handle_drop(state, paths, &mut effects),
             UiEvent::RemoveTimeline(id) => remove_timeline(state, id),
             UiEvent::ClearTimelines => clear_timelines(state),
+            UiEvent::ToggleSequence(id, index) => toggle_sequence(state, id, index),
             UiEvent::TimelineInspected(id, inspection) => apply_inspection(state, id, inspection),
 
             UiEvent::SetExtend(edge, seconds) => {
@@ -260,6 +263,7 @@ fn affects_plan(event: &UiEvent) -> bool {
         UiEvent::DropPaths(_)
             | UiEvent::RemoveTimeline(_)
             | UiEvent::ClearTimelines
+            | UiEvent::ToggleSequence(..)
             | UiEvent::TimelineInspected(..)
             | UiEvent::SetExtend(..)
             | UiEvent::SetFilterEnabled(..)
@@ -298,7 +302,6 @@ fn add_timelines(state: &mut AppState, paths: Vec<PathBuf>, effects: &mut Vec<Ef
             id,
             path.clone(),
             TimelineStatus::Reading,
-            Vec::new(),
         ));
         added.push(id);
         effects.push(Effect::InspectTimeline { id, path });
@@ -322,17 +325,11 @@ fn apply_inspection(state: &mut AppState, id: TimelineId, inspection: TimelineIn
     // Không tìm thấy nghĩa là người dùng đã xóa file khỏi danh sách trong lúc đang đọc.
     if let Some(entry) = state.timelines.iter_mut().find(|entry| entry.id == id) {
         match inspection {
-            TimelineInspection::Valid {
-                clips,
-                referenced,
-                notes,
-            } => {
+            TimelineInspection::Valid { sequences } => {
+                entry.sequences = sequences;
                 entry.status = TimelineStatus::Valid {
-                    clip_count: clips.len() as u32,
+                    clip_count: entry.clip_count(),
                 };
-                entry.clips = clips;
-                entry.referenced = referenced;
-                entry.notes = notes;
             }
             TimelineInspection::Invalid { reason } => {
                 entry.status = TimelineStatus::Warning { reason };
@@ -362,7 +359,23 @@ fn finish_import(state: &mut AppState) {
         .iter()
         .filter(|entry| matches!(entry.status, TimelineStatus::Warning { .. }))
         .count();
-    state.status = summarize_import(loaded.len(), batch.skipped, warnings);
+    // Dự án nhiều timeline đang được tính hết: nhắc rằng có thể bỏ bớt.
+    let projects: Vec<String> = loaded
+        .iter()
+        .filter(|entry| entry.sequences.len() > 1)
+        .map(|entry| {
+            format!(
+                "“{}” có {} timeline, đang tính tất cả. Bỏ chọn timeline không cần ở cột trái.",
+                entry.file_name,
+                entry.sequences.len()
+            )
+        })
+        .collect();
+    let status = summarize_import(loaded.len(), batch.skipped, warnings);
+    for text in projects {
+        state.push_toast(Tone::Info, text);
+    }
+    state.status = status;
 }
 
 // ---------------------------------------------------------------------------
@@ -647,7 +660,7 @@ fn files_located(
             let text = if state.auto.relinking {
                 format!("Còn thiếu {missing} file video: chọn thư mục khác hoặc bỏ qua")
             } else {
-                format!("Không tìm thấy {missing} file video ghi trong XML")
+                format!("Không tìm thấy {missing} file video ghi trong timeline")
             };
             state.status = StatusMessage::new(Tone::Warning, text);
         }
@@ -752,7 +765,7 @@ fn set_folder_mode(state: &mut AppState, mode: FolderMode) {
     state.status = StatusMessage::new(
         Tone::Info,
         match mode {
-            FolderMode::Auto => "Tự động: lấy thư mục footage từ đường dẫn trong XML",
+            FolderMode::Auto => "Tự động: lấy thư mục footage từ đường dẫn trong timeline",
             FolderMode::Manual => "Tùy chọn: tự thêm thư mục cần rà soát",
         },
     );
@@ -1202,6 +1215,37 @@ fn remove_timeline(state: &mut AppState, id: TimelineId) {
             format!("Đã xóa “{}” khỏi danh sách", removed.file_name),
         );
     }
+}
+
+fn toggle_sequence(state: &mut AppState, id: TimelineId, index: usize) {
+    if state.move_run.is_running() {
+        state.status = StatusMessage::new(Tone::Warning, BUSY_MOVING);
+        return;
+    }
+    let Some(entry) = state.timelines.iter_mut().find(|entry| entry.id == id) else {
+        return;
+    };
+    let selected = entry.included().count();
+    let Some(sequence) = entry.sequences.get_mut(index) else {
+        return;
+    };
+    // Bỏ hết thì file không còn đóng góp gì mà vẫn hiện là hợp lệ: trang Dọn dẹp sẽ coi mọi
+    // footage là chưa dùng.
+    if sequence.included && selected == 1 {
+        state.status = StatusMessage::new(Tone::Warning, LAST_SEQUENCE);
+        return;
+    }
+    sequence.included = !sequence.included;
+    let text = if sequence.included {
+        format!("Đã tính thêm timeline “{}”", sequence.name)
+    } else {
+        format!("Đã bỏ timeline “{}”", sequence.name)
+    };
+    entry.status = TimelineStatus::Valid {
+        clip_count: entry.clip_count(),
+    };
+    timelines_changed(state);
+    state.status = StatusMessage::new(Tone::Info, text);
 }
 
 fn clear_timelines(state: &mut AppState) {

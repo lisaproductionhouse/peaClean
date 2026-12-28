@@ -28,7 +28,7 @@ use crate::ui::icons::{icon, Glyph};
 use crate::ui::{emit, send, widgets};
 
 const MANUAL_INFO: &str = "Ứng dụng không xóa file. Clip chưa dùng sẽ được chuyển vào thư mục Trash ngay trong thư mục gốc tương ứng, giữ nguyên cấu trúc thư mục con.";
-const AUTO_INFO: &str = "Thư mục lấy từ đường dẫn video trong XML, trừ gốc ổ đĩa và thư mục chung như Desktop, Downloads. Ứng dụng không xóa file: clip chưa dùng được chuyển vào thư mục Trash trong thư mục được quét.";
+const AUTO_INFO: &str = "Thư mục lấy từ đường dẫn video trong timeline, trừ gốc ổ đĩa và thư mục chung như Desktop, Downloads. Ứng dụng không xóa file: clip chưa dùng được chuyển vào thư mục Trash trong thư mục được quét.";
 
 pub fn render(state: &AppState, p: &Palette, cx: &mut Context<AppRoot>) -> impl IntoElement {
     v_flex()
@@ -102,7 +102,7 @@ fn mode_row(state: &AppState, p: &Palette, cx: &mut Context<AppRoot>) -> impl In
         })
         .collect();
     let description = match current {
-        FolderMode::Auto => "Theo đường dẫn video trong XML",
+        FolderMode::Auto => "Theo đường dẫn video trong timeline",
         FolderMode::Manual => "Tự thêm thư mục cần rà soát",
     };
 
@@ -150,7 +150,7 @@ fn auto_body(state: &AppState, p: &Palette, cx: &mut Context<AppRoot>) -> AnyEle
     if state.summary().valid == 0 {
         return empty_folders(
             "Chưa có timeline hợp lệ",
-            "Nạp file XML ở cột trái: thư mục footage sẽ được tìm tự động.",
+            "Nạp file timeline ở cột trái: thư mục footage sẽ được tìm tự động.",
             p,
         )
         .into_any_element();
@@ -388,7 +388,7 @@ fn missing_banner(
                 .text_size(px(12.))
                 .text_color(p.warning)
                 .child(format!(
-                    "Không tìm thấy {count} file video ghi trong XML (ổ đĩa chưa cắm hoặc file đã chuyển chỗ)."
+                    "Không tìm thấy {count} file video ghi trong timeline (ổ đĩa chưa cắm hoặc file đã chuyển chỗ)."
                 )),
         )
         .child(
@@ -625,7 +625,7 @@ fn finished_body(report: &ScanReport, p: &Palette) -> impl IntoElement {
                 .text_size(px(12.5))
                 .text_color(p.warning)
                 .child(format!(
-                    "Hơn một nửa số file media ({:.0}%) bị đánh dấu chưa dùng. Hãy kiểm tra đã nạp đủ file XML của mọi timeline chưa trước khi dọn.",
+                    "Hơn một nửa số file media ({:.0}%) bị đánh dấu chưa dùng. Hãy kiểm tra đã nạp và chọn đủ mọi timeline chưa trước khi dọn.",
                     report.unused_ratio() * 100.0
                 )),
         );

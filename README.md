@@ -6,8 +6,8 @@ Hai việc chính, đều dựa trên các file timeline đã nạp:
 1. Xuất file `.llc` cho LosslessCut từ những đoạn footage thực sự được dùng.
 2. Tìm clip quay thừa và chuyển vào khu vực chờ xóa an toàn (`Trash`).
 
-**Trạng thái:** giao diện GPUI đã nối với lõi xử lý thật (chuyển từ bản egui): đọc FCP7 XML,
-ghi `.llc`, duyệt thư mục và chuyển file đều đụng tới đĩa thật, chạy ở luồng nền.
+**Trạng thái:** giao diện GPUI đã nối với lõi xử lý thật (chuyển từ bản egui): đọc FCP7 XML
+và dự án DaVinci Resolve (`.drp`), ghi `.llc`, duyệt thư mục và chuyển file đều đụng tới đĩa thật, chạy ở luồng nền.
 
 ## Chạy thử
 
@@ -32,8 +32,9 @@ Cửa sổ mặc định 960x640 (nhỏ nhất 900x600); bố cục được că
 
 Thử ngay:
 
-1. Trong DaVinci Resolve xuất timeline dạng **FCP 7 XML** (`.xml`), rồi kéo file vào cửa sổ hoặc
-   bấm "Chọn file…". `.fcpxml` và `.drp` hiện chưa đọc được (sẽ báo lý do ngay trên dòng file).
+1. Trong DaVinci Resolve xuất timeline dạng **FCP 7 XML** (`.xml`), hoặc xuất cả dự án
+   (File → Export Project, `.drp`), rồi kéo file vào cửa sổ hoặc bấm "Chọn file…". `.fcpxml`
+   hiện chưa đọc được (sẽ báo lý do ngay trên dòng file).
 2. Sang trang Chuyển đổi LLC, đổi khoảng an toàn, bật vài bộ lọc, chọn thư mục xuất, **đóng ứng
    dụng rồi mở lại**: thiết lập được khôi phục, còn danh sách timeline và thư mục thì bắt đầu trống.
 3. Trang Chuyển đổi LLC: tab Xem trước (danh sách ảo hóa), bấm Chuyển đổi. Khi xong có thông báo
@@ -41,6 +42,33 @@ Thử ngay:
 4. Trang Dọn dẹp clip: xem thư mục được tìm tự động (hoặc chọn "Tùy chọn" rồi tự thêm), quét, chọn
    lọc ở tab Clip thừa, di chuyển.
 5. Thử các phím tắt bên dưới.
+
+## Dự án `.drp`
+
+Một file `.drp` chứa mọi timeline của dự án. Mỗi timeline hiện thành một ô chọn dưới tên file
+(mặc định chọn hết; luôn phải giữ ít nhất một). Cả hai tính năng chỉ tính các timeline đang chọn,
+nên khi bỏ bớt, trang Dọn dẹp nhắc rằng footage chỉ dùng ở timeline bị bỏ sẽ bị coi là chưa dùng.
+
+Cách tính khác với đường XML:
+
+- Đoạn dùng gồm cả phần hiện trên màn hình trong lúc chuyển cảnh, làm tròn ra ngoài tới khung của
+  timeline. Clip phát ngược, đổi tốc độ tính theo đường cong tốc độ.
+- Đường dẫn lấy từ media pool (đường dẫn ghi trên timeline có thể cũ, từ trước khi relink).
+- Compound clip, timeline lồng: chưa cắt chính xác, lấy cả file của các clip bên trong (có cảnh
+  báo). Đoạn nào không tính được cũng lấy cả file. Không đọc được timeline thì báo lỗi cả file.
+
+Định dạng `.drp` không có tài liệu chính thức; bộ đọc (`engine/drp/`) dịch ngược từ dự án của
+Resolve 21.2. Chưa kiểm chứng bằng dữ liệu thật: multicam, subclip, đường cong tốc độ uốn mượt, đứng
+khung, chuỗi ảnh. Sau khi nâng phiên bản Resolve, nên đối chiếu lại bằng cách xuất cùng một
+timeline ra `.xml` và `.drp` rồi chạy:
+
+```bash
+PEACLEAN_XML=a.xml PEACLEAN_DRP=a.drp cargo test golden -- --ignored --nocapture
+```
+
+(PowerShell: `$env:PEACLEAN_XML="a.xml"; $env:PEACLEAN_DRP="a.drp"; cargo test golden -- --ignored --nocapture`.)
+Test này kiểm tra bộ đọc `.drp` bao trọn mọi đoạn mà XML cho (trừ clip phát ngược, đường XML
+chưa đọc đúng) và dùng cùng tập file media.
 
 ## Phím tắt
 
@@ -59,7 +87,7 @@ Bước "Xác nhận di chuyển" cố ý không có phím tắt: phải bấm c
 Khoảng an toàn, bật/tắt và giá trị của 4 bộ lọc, tùy chọn lưu cạnh file gốc và thư mục xuất được lưu
 vào file chữ `peaLLC/settings.conf` trong thư mục cấu hình của hệ điều hành
 (`%APPDATA%` trên Windows, `~/Library/Application Support` trên macOS, `~/.config` trên Linux).
-Danh sách file XML và thư mục footage không được lưu. Xóa file này để về mặc định.
+Danh sách file timeline và thư mục footage không được lưu. Xóa file này để về mặc định.
 
 ## Cấu trúc
 
@@ -81,7 +109,8 @@ src/
 │  └─ real.rs       `RealBackend`: nối trait với `engine/`
 ├─ engine/          LÕI XỬ LÝ (thuần Rust, chuyển từ bản egui)
 │  ├─ xml_parser.rs đọc FCP7 XML: clipitem, Time Remap, khác FPS
-│  ├─ timeline.rs   từ kết quả đọc XML ra dữ kiện từng file media
+│  ├─ timeline.rs   từ kết quả đọc XML/.drp ra dữ kiện từng timeline, từng file media
+│  ├─ drp/          đọc dự án Resolve: ZIP, blob nhị phân, media pool, timeline, đổi tốc độ
 │  ├─ pathurl.rs    đổi `pathurl` trong XML ra đường dẫn hệ điều hành
 │  ├─ llc.rs        nội dung và ghi file `.llc`
 │  ├─ scan.rs       liệt kê mọi file, gắn file đi kèm vào video/audio/ảnh
@@ -90,7 +119,7 @@ src/
 ├─ theme.rs         bảng màu "Graphite & Pea" + áp vào theme GPUI Kit
 └─ ui/              THÀNH PHẦN GIAO DIỆN
    ├─ mod.rs            `send` / `emit`: phát UiEvent từ giao diện
-   ├─ source_panel.rs   cột trái: logo + phiên bản, nạp Timeline XML dùng chung, dòng trạng thái
+   ├─ source_panel.rs   cột trái: logo + phiên bản, nạp timeline dùng chung, ô chọn timeline
    ├─ workspace.rs      cột phải: định tuyến trang, tiêu đề, hàng tab, dải nguồn, khung cuộn
    ├─ convert/          trang Chuyển đổi LLC (mod, config, preview, result)
    ├─ cleanup/          trang Dọn dẹp clip (mod, folders, relink, review, result)
@@ -128,7 +157,7 @@ phải cao đúng `ROW_HEIGHT`.
 
 Trang Dọn dẹp clip có hai chế độ, mặc định là Tự động:
 
-- **Tự động:** quét các thư mục chứa file video mà timeline dùng (theo đường dẫn trong XML). Audio và
+- **Tự động:** quét các thư mục chứa file video mà timeline dùng (theo đường dẫn trong timeline). Audio và
   ảnh tĩnh không tính khi tìm thư mục. Gốc ổ đĩa, thư mục người dùng và thư mục chung (Desktop,
   Documents, Downloads, Movies, Music, Pictures, Videos) không được quét tự động. Thư mục con chỉ được
   quét khi bật "Gồm thư mục con". Có thể bỏ từng thư mục khỏi lần quét.
@@ -140,7 +169,7 @@ Trang Dọn dẹp clip có hai chế độ, mặc định là Tự động:
 
 ## Việc nền và an toàn dữ liệu
 
-- Đọc XML, liệt kê thư mục, ghi `.llc` và chuyển file chạy trên `background_executor`; giao diện
+- Đọc timeline, liệt kê thư mục, ghi `.llc` và chuyển file chạy trên `background_executor`; giao diện
   chỉ nhận kết quả qua `UiEvent`. Ghi `.llc` và chuyển file làm lần lượt từng file/clip; bấm Hủy thì
   việc đang dở vẫn làm xong, phần còn lại dừng.
 - Không bao giờ xóa footage và không ghi đè khi chuyển: đích đã có thì thêm hậu tố ` (2)`. Khác ổ
@@ -160,3 +189,4 @@ Trang Dọn dẹp clip có hai chế độ, mặc định là Tự động:
 6. Hoàn thiện (xong): ghi nhớ thiết lập, thông báo nổi, phím tắt, danh sách xem trước ảo hóa, sửa bố
    cục, khung sườn backend thật.
 7. Nối lõi xử lý của bản egui (xong).
+8. Đọc dự án `.drp` (xong phần cốt lõi; compound clip mới lấy cả file).

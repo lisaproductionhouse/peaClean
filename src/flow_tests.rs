@@ -9,6 +9,7 @@ use std::sync::Arc;
 use crate::backend::{Backend, RealBackend};
 use crate::controller::Controller;
 use crate::effects::{self, Effect};
+use crate::engine::drp::fixture;
 use crate::events::UiEvent;
 use crate::state::{
     AppState, ConvertRun, ExtendEdge, FolderMode, MoveRun, Page, ScanRun, TimelineStatus,
@@ -303,7 +304,64 @@ fn unreadable_timelines_say_why_and_conversion_waits_for_reading() {
             _ => "",
         })
         .collect();
-    assert_eq!(reasons, ["Chưa đọc được .drp", "File XML bị lỗi cú pháp"]);
+    assert_eq!(
+        reasons,
+        ["Không phải file dự án Resolve", "File XML bị lỗi cú pháp"]
+    );
+}
+
+#[test]
+fn timelines_of_a_resolve_project_can_be_switched_off() {
+    let scratch = Scratch::new("drp");
+    let drp = fixture::project(&scratch.0);
+    let footage = scratch.0.join("footage");
+    scratch.file("footage/unused.mp4", "video");
+
+    let mut app = App::new();
+    app.send(UiEvent::DropPaths(vec![drp]));
+    let id = app.state.timelines[0].id;
+    let status = |app: &App| app.state.timelines[0].status.clone();
+    assert_eq!(status(&app), TimelineStatus::Valid { clip_count: 3 });
+    assert_eq!(app.state.summary().valid, 2);
+    assert!(app
+        .state
+        .toasts
+        .iter()
+        .any(|toast| toast.text.contains("có 2 timeline")));
+
+    // Tính cả hai timeline: chỉ `unused.mp4` là thừa.
+    app.send(UiEvent::AddScanFolders(vec![footage.clone()]));
+    app.send(UiEvent::StartScan);
+    assert_eq!(unused_names(&app), ["unused.mp4"]);
+
+    // Bỏ "Selects": C.mp4 chỉ nằm ở đó nên thành thừa, và kết quả quét cũ bị bỏ.
+    app.send(UiEvent::ToggleSequence(id, 1));
+    assert!(matches!(app.state.scan, ScanRun::Idle));
+    assert_eq!(status(&app), TimelineStatus::Valid { clip_count: 2 });
+    assert_eq!(app.state.excluded_sequences(), 1);
+    app.send(UiEvent::StartScan);
+    assert_eq!(unused_names(&app), ["C.mp4", "unused.mp4"]);
+
+    // Timeline cuối cùng không bỏ được.
+    app.send(UiEvent::ToggleSequence(id, 0));
+    assert!(app.state.timelines[0].sequences[0].included);
+    assert_eq!(app.state.excluded_sequences(), 1);
+
+    app.send(UiEvent::StartConvert);
+    let ConvertRun::Finished(report) = &app.state.run else {
+        panic!("chưa chuyển đổi xong");
+    };
+    assert_eq!((report.total, report.created), (2, 2));
+    let log: Vec<&str> = report.log.iter().map(|line| line.text.as_str()).collect();
+    assert!(
+        log.contains(&"Không tính 1 timeline đã bỏ chọn: Selects"),
+        "{log:?}"
+    );
+    let a = fs::read_to_string(footage.join("A-proj.llc")).expect("có file A");
+    for segment in ["start: 10.0,", "end: 14.4,", "start: 88.0,", "end: 90.0,"] {
+        assert!(a.contains(segment), "{segment}: {a}");
+    }
+    assert!(!footage.join("C-proj.llc").exists());
 }
 
 /// Thư mục chế độ Tự động đang chọn, kèm số file video timeline dùng trong đó.
