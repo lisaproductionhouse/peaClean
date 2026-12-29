@@ -359,15 +359,17 @@ fn finish_import(state: &mut AppState) {
         .iter()
         .filter(|entry| matches!(entry.status, TimelineStatus::Warning { .. }))
         .count();
-    // Dự án nhiều timeline đang được tính hết: nhắc rằng có thể bỏ bớt.
+    // Dự án nhiều timeline chỉ tính một cái: nói rõ cái nào.
     let projects: Vec<String> = loaded
         .iter()
         .filter(|entry| entry.sequences.len() > 1)
         .map(|entry| {
+            let chosen: Vec<&str> = entry.included().map(|s| s.name.as_str()).collect();
             format!(
-                "“{}” có {} timeline, đang tính tất cả. Bỏ chọn timeline không cần ở cột trái.",
+                "“{}” có {} timeline, đang tính “{}”. Chọn thêm ở cột trái nếu cần.",
                 entry.file_name,
-                entry.sequences.len()
+                entry.sequences.len(),
+                chosen.join("”, “")
             )
         })
         .collect();

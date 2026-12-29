@@ -162,11 +162,12 @@ fn video_item(id: &str, path: &Path, fps: f64, secs: f64) -> String {
     )
 }
 
-fn timeline_item(id: &str, name: &str, sequence: &str) -> String {
+fn timeline_item(id: &str, name: &str, sequence: &str, created: u32) -> String {
     format!(
         "<Element><Sm2MpTimelineClip DbId=\"{id}\"><Name>{name}</Name><Sequence><Sm2Timeline>\
          <Sequence><Sm2Sequence DbId=\"{sequence}\"><FrameRate>{}</FrameRate></Sm2Sequence>\
-         </Sequence></Sm2Timeline></Sequence></Sm2MpTimelineClip></Element>",
+         </Sequence><CreateTimeInSecs>{created}</CreateTimeInSecs></Sm2Timeline></Sequence>\
+         </Sm2MpTimelineClip></Element>",
         le_hex(25.0)
     )
 }
@@ -213,9 +214,11 @@ fn container(sequence: &str, video: &str, audio: &str) -> String {
 
 /// Ghi `project.drp` cùng các file media vào `dir`.
 ///
-/// - Timeline "Final": `A.mp4` (250..350) và `B.mp4` (500,5..550,5) nối bằng transition 20
-///   khung, `A.mp4` phát ngược (250..300), một generator, một adjustment clip, và nhạc đã relink.
-/// - Timeline "Selects": `C.mp4` (0..25) và timeline "Final" lồng bên trong.
+/// - Timeline "Assembly" (tạo trước): `A.mp4` (250..350) và `B.mp4` (500,5..550,5) nối bằng
+///   transition 20 khung, `A.mp4` phát ngược (250..300), một generator, một adjustment clip, và
+///   nhạc đã relink.
+/// - Timeline "Final" (tạo sau): `C.mp4` (0..25) và "Assembly" lồng bên trong.
+/// - Timeline "Empty" (tạo sau cùng): không có gì.
 pub fn project(dir: &Path) -> PathBuf {
     let a = write_file(dir, "footage/A.mp4", "video a");
     let b = write_file(dir, "footage/B.mp4", "video b");
@@ -229,10 +232,12 @@ pub fn project(dir: &Path) -> PathBuf {
          </Sm2MpAudioClip></Element>",
         clip_blob(&music)
     );
+    // Thứ tự trong media pool khác thứ tự tạo.
     let root = folder(&format!(
-        "{}{}<Element><Sm2MpGenerator DbId=\"solid\"><Name>Solid</Name></Sm2MpGenerator></Element>",
-        timeline_item("final", "Final", "seq-final"),
-        timeline_item("selects", "Selects", "seq-selects"),
+        "{}{}{}<Element><Sm2MpGenerator DbId=\"solid\"><Name>Solid</Name></Sm2MpGenerator></Element>",
+        timeline_item("final", "Final", "seq-final", 300),
+        timeline_item("assembly", "Assembly", "seq-assembly", 100),
+        timeline_item("empty", "Empty", "seq-empty", 400),
     ));
     let clips = folder(&format!(
         "{}{}{}{audio}",
@@ -279,13 +284,13 @@ pub fn project(dir: &Path) -> PathBuf {
         200,
         &media("song", &old_music, 25.0, "", ""),
     );
-    let selects = [
+    let finale = [
         item("Sm2TiVideoClip", 90000, 25, &media("c", &c, 25.0, "", "")),
         item(
             "Sm2TiVideoClip",
             90025,
             200,
-            "<Name>Final</Name><MediaRef>final</MediaRef>",
+            "<Name>Assembly</Name><MediaRef>assembly</MediaRef>",
         ),
     ]
     .concat();
@@ -298,13 +303,11 @@ pub fn project(dir: &Path) -> PathBuf {
             ("MediaPool/Master/MpFolder.xml", &root),
             ("MediaPool/Master/000_Clips/MpFolder.xml", &clips),
             (
-                "SeqContainer/final.xml",
-                &container("seq-final", &cut, &song),
+                "SeqContainer/1.xml",
+                &container("seq-assembly", &cut, &song),
             ),
-            (
-                "SeqContainer/selects.xml",
-                &container("seq-selects", &selects, ""),
-            ),
+            ("SeqContainer/2.xml", &container("seq-final", &finale, "")),
+            ("SeqContainer/3.xml", &container("seq-empty", "", "")),
         ],
     );
     path

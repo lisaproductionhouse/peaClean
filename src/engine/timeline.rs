@@ -108,13 +108,15 @@ fn from_xml(path: &Path, outcome: ParseOutcome) -> TimelineInspection {
     }
 }
 
-/// Dự án `.drp`: mỗi timeline một `SequenceFacts`, mặc định tính tất cả.
+/// Dự án `.drp`: mỗi timeline một `SequenceFacts`, mặc định chỉ tính timeline mới nhất.
 fn from_drp(path: &Path, timelines: Vec<drp::Timeline>) -> TimelineInspection {
     let file = file_label(path);
     let several = timelines.len() > 1;
+    let chosen = drp::default_timeline(&timelines);
     let sequences: Vec<SequenceFacts> = timelines
         .into_iter()
-        .map(|timeline| {
+        .enumerate()
+        .map(|(position, timeline)| {
             let label = if several {
                 format!("{file} › {}", timeline.name)
             } else {
@@ -130,7 +132,7 @@ fn from_drp(path: &Path, timelines: Vec<drp::Timeline>) -> TimelineInspection {
                 clips: group_clips(timeline.intervals),
                 referenced: timeline.referenced,
                 name: timeline.name,
-                included: true,
+                included: position == chosen,
             }
         })
         .collect();
@@ -236,8 +238,11 @@ mod tests {
 
     use super::*;
 
-    /// Cho phép lệch tối đa một khung rưỡi ở 25 fps.
-    const TOLERANCE: f64 = 0.06;
+    /// Độ nới ở mỗi mép đoạn (giây) khi đối chiếu. Resolve ghi `<in>` của XML là khung nguyên nên
+    /// lệch 1–2 khung; DRP làm tròn ra ngoài tới khung timeline, ở đoạn tua nhanh một khung là vài
+    /// khung nguồn. Lệch cỡ một transition (0,5 s trở lên) vẫn bị bắt.
+    const XML_SLACK: f64 = 0.1;
+    const DRP_SLACK: f64 = 0.2;
 
     fn sequences(path: &Path) -> Vec<SequenceFacts> {
         match inspect(path) {
@@ -276,57 +281,49 @@ mod tests {
             .sum()
     }
 
-    /// Tên timeline trong XML (bỏ đuôi " (Resolve)") và tên các file được phát ngược.
-    fn xml_facts(path: &Path) -> (String, HashSet<String>) {
+    /// Số giây của `wanted` không nằm trong `covering` (đã nới `slack` ở mỗi mép).
+    fn uncovered(wanted: &[(f64, f64)], covering: &[(f64, f64)], slack: f64) -> f64 {
+        let widened: Vec<(f64, f64)> = covering
+            .iter()
+            .map(|(start, end)| (start - slack, end + slack))
+            .collect();
+        let covered: f64 = merged(wanted)
+            .iter()
+            .flat_map(|a| {
+                merged(&widened)
+                    .into_iter()
+                    .map(move |b| (a.1.min(b.1) - a.0.max(b.0)).max(0.0))
+            })
+            .sum();
+        length(wanted) - covered
+    }
+
+    /// Tên timeline trong XML, bỏ đuôi " (Resolve)".
+    fn xml_sequence_name(path: &Path) -> String {
         let text = std::fs::read_to_string(path).unwrap();
         let options = roxmltree::ParsingOptions {
             allow_dtd: true,
             ..Default::default()
         };
         let document = roxmltree::Document::parse_with_options(&text, options).unwrap();
-        let text_of = |node: roxmltree::Node, name: &str| {
-            node.children()
-                .find(|child| child.has_tag_name(name))
-                .and_then(|child| child.text())
-                .unwrap_or_default()
-                .to_string()
-        };
-        let find = |name: &'static str| {
-            document
-                .descendants()
-                .filter(move |node| node.has_tag_name(name))
-        };
-        let files: HashMap<&str, String> = find("file")
-            .filter(|node| !text_of(*node, "name").is_empty())
-            .filter_map(|node| Some((node.attribute("id")?, text_of(node, "name"))))
-            .collect();
-        let reversed = find("clipitem")
-            .filter(|clip| {
-                clip.descendants().any(|node| {
-                    node.has_tag_name("parameter")
-                        && text_of(node, "parameterid") == "reverse"
-                        && text_of(node, "value") == "TRUE"
-                })
-            })
-            .filter_map(|clip| {
-                let file = clip.children().find(|c| c.has_tag_name("file"))?;
-                files.get(file.attribute("id")?).cloned()
-            })
-            .collect();
-        let name = find("sequence").next().map(|s| text_of(s, "name")).unwrap();
-        (name.trim_end_matches(" (Resolve)").to_string(), reversed)
+        let name = document
+            .descendants()
+            .find(|node| node.has_tag_name("sequence"))
+            .and_then(|sequence| sequence.children().find(|c| c.has_tag_name("name")))
+            .and_then(|name| name.text())
+            .expect("XML có <sequence><name>");
+        name.trim_end_matches(" (Resolve)").to_string()
     }
 
     /// Đối chiếu trên dữ liệu thật: xuất một timeline ra FCP7 XML, lưu dự án `.drp`, rồi chạy
     /// `PEACLEAN_XML=a.xml PEACLEAN_DRP=a.drp cargo test golden -- --ignored --nocapture`.
-    /// Bộ đọc `.drp` phải bao trọn mọi đoạn mà XML cho (trừ clip phát ngược, XML chưa đọc đúng)
-    /// và tham chiếu đúng cùng tập media.
+    /// Hai bộ đọc phải dùng cùng tập media và cho cùng các đoạn (sai khác do làm tròn khung).
     #[test]
     #[ignore = "cần PEACLEAN_XML và PEACLEAN_DRP"]
-    fn golden_drp_covers_everything_the_xml_export_uses() {
+    fn golden_drp_and_xml_agree() {
         let file = |variable| PathBuf::from(std::env::var_os(variable).expect(variable));
         let (xml, drp) = (file("PEACLEAN_XML"), file("PEACLEAN_DRP"));
-        let (wanted, reversed) = xml_facts(&xml);
+        let wanted = xml_sequence_name(&xml);
         let from_xml = sequences(&xml).remove(0);
         let from_drp = sequences(&drp)
             .into_iter()
@@ -337,30 +334,23 @@ mod tests {
         }
 
         assert_eq!(media_paths(&from_xml), media_paths(&from_drp));
+        assert_eq!(from_xml.clips.len(), from_drp.clips.len());
 
         let drp_clips: HashMap<String, &ClipFacts> = from_drp
             .clips
             .iter()
             .map(|clip| (paths::normalize(&clip.source), clip))
             .collect();
-        assert_eq!(from_xml.clips.len(), from_drp.clips.len());
         let (mut xml_total, mut drp_total) = (0.0, 0.0);
         let mut problems = Vec::new();
         for clip in &from_xml.clips {
             let other = drp_clips[&paths::normalize(&clip.source)];
             xml_total += length(&clip.segments);
             drp_total += length(&other.segments);
-            let covered: f64 = merged(&clip.segments)
-                .iter()
-                .flat_map(|a| {
-                    merged(&other.segments)
-                        .into_iter()
-                        .map(move |b| (a.1.min(b.1) - a.0.max(b.0)).max(0.0))
-                })
-                .sum();
-            let missing = length(&clip.segments) - covered;
-            if missing > TOLERANCE {
-                problems.push((clip.name.clone(), missing));
+            let only_xml = uncovered(&clip.segments, &other.segments, XML_SLACK);
+            let only_drp = uncovered(&other.segments, &clip.segments, DRP_SLACK);
+            if only_xml > 1e-6 || only_drp > 1e-6 {
+                problems.push((clip.name.clone(), only_xml, only_drp));
             }
             assert!(
                 (clip.total_secs - other.total_secs).abs() < 0.1,
@@ -369,12 +359,12 @@ mod tests {
             );
         }
         println!(
-            "{wanted}: {} file, XML {xml_total:.1} s, DRP {drp_total:.1} s; XML có mà DRP không: {problems:?}; phát ngược: {reversed:?}",
+            "{wanted}: {} file, XML {xml_total:.1} s, DRP {drp_total:.1} s",
             from_drp.clips.len()
         );
         assert!(
-            problems.iter().all(|(name, _)| reversed.contains(name)),
-            "{problems:?}"
+            problems.is_empty(),
+            "(file, chỉ XML, chỉ DRP): {problems:?}"
         );
     }
 }

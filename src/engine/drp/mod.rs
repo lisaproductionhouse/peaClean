@@ -3,7 +3,8 @@
 //! nguyên tắc: chỗ nào không tính chính xác được thì lấy cả file và cảnh báo, không đọc được
 //! timeline thì báo lỗi cả dự án, vì trang Dọn dẹp di chuyển file dựa trên kết quả này.
 //!
-//! Mỗi đoạn dùng gồm cả phần hiện trên màn hình trong lúc chuyển cảnh.
+//! Mỗi đoạn dùng gồm cả phần hiện trên màn hình trong lúc chuyển cảnh. Mặc định chỉ tính một
+//! timeline (xem [`default_timeline`]).
 
 mod archive;
 mod blob;
@@ -29,6 +30,10 @@ use sequence::{Item, Sequences};
 #[derive(Debug, Default)]
 pub struct Timeline {
     pub name: String,
+    /// Thời điểm tạo (giây Unix), nếu dự án có ghi.
+    pub created: Option<i64>,
+    /// Đang được lồng (compound) trong một timeline khác.
+    pub nested: bool,
     /// Các đoạn dùng trên track video.
     pub intervals: Vec<SourceRange>,
     /// Mọi media mà timeline dùng (video, audio, timeline lồng): không bao giờ coi là thừa.
@@ -40,7 +45,7 @@ pub struct Timeline {
     pub rate_mismatch: Vec<String>,
 }
 
-/// Mọi timeline của dự án, theo thứ tự trong media pool.
+/// Mọi timeline của dự án, sắp theo thời điểm tạo (mới nhất đứng cuối).
 pub fn read(path: &Path) -> Result<Vec<Timeline>, String> {
     let mut archive = Archive::open(path)?;
 
@@ -60,12 +65,33 @@ pub fn read(path: &Path) -> Result<Vec<Timeline>, String> {
     }
 
     let project = Project { pool, sequences };
-    project
-        .pool
-        .timelines
+    let mut inside = HashSet::new();
+    let mut timelines = Vec::new();
+    for reference in &project.pool.timelines {
+        let timeline = project.timeline(reference, &mut inside)?;
+        timelines.push((&reference.sequence, timeline));
+    }
+    let mut timelines: Vec<Timeline> = timelines
+        .into_iter()
+        .map(|(sequence, mut timeline)| {
+            timeline.nested = inside.contains(sequence);
+            timeline
+        })
+        .collect();
+    timelines.sort_by_key(|timeline| timeline.created);
+    Ok(timelines)
+}
+
+/// Vị trí của timeline được tính khi mới nạp: cái tạo sau cùng (thường là bản dựng mới nhất),
+/// bỏ qua timeline không có clip video và timeline đang được lồng trong timeline khác.
+/// `timelines` đã sắp theo thời điểm tạo.
+pub fn default_timeline(timelines: &[Timeline]) -> usize {
+    let has_video = |timeline: &Timeline| !timeline.intervals.is_empty();
+    timelines
         .iter()
-        .map(|timeline| project.timeline(timeline))
-        .collect()
+        .rposition(|timeline| has_video(timeline) && !timeline.nested)
+        .or_else(|| timelines.iter().rposition(has_video))
+        .unwrap_or_else(|| timelines.len().saturating_sub(1))
 }
 
 struct Project {
@@ -77,13 +103,19 @@ struct Project {
 type Span = (f64, f64);
 
 impl Project {
-    fn timeline(&self, reference: &TimelineRef) -> Result<Timeline, String> {
+    /// Đọc một timeline; `inside` nhận các sequence được lồng trong nó.
+    fn timeline(
+        &self,
+        reference: &TimelineRef,
+        inside: &mut HashSet<String>,
+    ) -> Result<Timeline, String> {
         let failed = || format!("Không đọc được timeline “{}”", reference.name);
         let tracks = self.sequences.get(&reference.sequence).ok_or_else(failed)?;
         let fps = reference.fps.filter(|fps| *fps > 0.0).ok_or_else(failed)?;
 
         let mut timeline = Timeline {
             name: reference.name.clone(),
+            created: reference.created,
             ..Timeline::default()
         };
         let mut nested_seen = HashSet::from([reference.sequence.clone()]);
@@ -118,6 +150,9 @@ impl Project {
                 add_clip(&mut timeline, item, source, total, fps, &transitions);
             }
         }
+
+        nested_seen.remove(&reference.sequence);
+        inside.extend(nested_seen);
 
         dedup(&mut timeline.referenced);
         dedup(&mut timeline.warnings);
@@ -342,8 +377,13 @@ mod tests {
         let drp = fixture::project(&scratch.0);
 
         let timelines = read(&drp).unwrap();
+        // Sắp theo thời điểm tạo.
         let names: Vec<&str> = timelines.iter().map(|t| t.name.as_str()).collect();
-        assert_eq!(names, ["Final", "Selects"]);
+        assert_eq!(names, ["Assembly", "Final", "Empty"]);
+        // Mặc định là "Final": "Empty" mới hơn nhưng rỗng, "Assembly" nằm bên trong nó.
+        assert!(timelines[0].nested && !timelines[1].nested);
+        assert_eq!(default_timeline(&timelines), 1);
+        assert!(timelines[2].intervals.is_empty());
 
         let cut = &timelines[0];
         assert_eq!(cut.intervals.len(), 3, "{:?}", cut.warnings);
@@ -364,12 +404,12 @@ mod tests {
         assert!(!cut.referenced.contains(&scratch.path("old/song.mp3")));
         assert!(!cut.referenced.contains(&scratch.path("footage/C.mp4")));
 
-        // Timeline thứ hai lồng timeline đầu.
-        let selects = &timelines[1];
-        close(&selects.intervals[0], "C.mp4", 0.0, 1.0);
-        assert!(selects.referenced.contains(&music));
-        assert_eq!(selects.warnings.len(), 1, "{:?}", selects.warnings);
-        assert!(selects
+        // "Final" lồng "Assembly": lấy cả file của các clip bên trong.
+        let finale = &timelines[1];
+        close(&finale.intervals[0], "C.mp4", 0.0, 1.0);
+        assert!(finale.referenced.contains(&music));
+        assert_eq!(finale.warnings.len(), 1, "{:?}", finale.warnings);
+        assert!(finale
             .intervals
             .iter()
             .skip(1)

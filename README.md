@@ -45,30 +45,35 @@ Thử ngay:
 
 ## Dự án `.drp`
 
-Một file `.drp` chứa mọi timeline của dự án. Mỗi timeline hiện thành một ô chọn dưới tên file
-(mặc định chọn hết; luôn phải giữ ít nhất một). Cả hai tính năng chỉ tính các timeline đang chọn,
-nên khi bỏ bớt, trang Dọn dẹp nhắc rằng footage chỉ dùng ở timeline bị bỏ sẽ bị coi là chưa dùng.
+Một file `.drp` chứa mọi timeline của dự án. Mỗi timeline hiện thành một ô chọn dưới tên file,
+sắp theo thời điểm tạo. Mặc định chỉ chọn **timeline tạo sau cùng**, bỏ qua timeline rỗng và
+timeline đang được lồng trong timeline khác; tick thêm khi cần (luôn phải giữ ít nhất một). Cả hai
+tính năng chỉ tính các timeline đang chọn, nên khi có file chỉ nằm ở timeline chưa chọn, trang Dọn
+dẹp báo số file đó: chúng sẽ bị coi là chưa dùng.
 
-Cách tính khác với đường XML:
+Cách tính đoạn dùng:
 
-- Đoạn dùng gồm cả phần hiện trên màn hình trong lúc chuyển cảnh, làm tròn ra ngoài tới khung của
-  timeline. Clip phát ngược, đổi tốc độ tính theo đường cong tốc độ.
+- Gồm cả phần hiện trên màn hình trong lúc chuyển cảnh, làm tròn ra ngoài tới khung của timeline.
+  Clip đổi tốc độ, phát ngược tính theo đường cong tốc độ.
 - Đường dẫn lấy từ media pool (đường dẫn ghi trên timeline có thể cũ, từ trước khi relink).
 - Compound clip, timeline lồng: chưa cắt chính xác, lấy cả file của các clip bên trong (có cảnh
   báo). Đoạn nào không tính được cũng lấy cả file. Không đọc được timeline thì báo lỗi cả file.
 
+Đường XML tính cùng cách cho transition và clip phát ngược: Resolve ghi `<in>` từ đầu transition
+nhưng `<out>` chỉ đủ độ dài giữa hai điểm cắt, nên đoạn được kéo dài theo `<transitionitem>`.
+
 Định dạng `.drp` không có tài liệu chính thức; bộ đọc (`engine/drp/`) dịch ngược từ dự án của
-Resolve 21.2. Chưa kiểm chứng bằng dữ liệu thật: multicam, subclip, đường cong tốc độ uốn mượt, đứng
-khung, chuỗi ảnh. Sau khi nâng phiên bản Resolve, nên đối chiếu lại bằng cách xuất cùng một
-timeline ra `.xml` và `.drp` rồi chạy:
+Resolve 21.2. Chưa kiểm chứng bằng dữ liệu thật: compound clip, multicam, subclip, đường cong tốc
+độ uốn mượt, đứng khung, chuỗi ảnh. Sau khi nâng phiên bản Resolve, hoặc khi dùng các kiểu trên,
+nên xuất cùng một timeline ra `.xml` và `.drp` rồi chạy:
 
 ```bash
 PEACLEAN_XML=a.xml PEACLEAN_DRP=a.drp cargo test golden -- --ignored --nocapture
 ```
 
 (PowerShell: `$env:PEACLEAN_XML="a.xml"; $env:PEACLEAN_DRP="a.drp"; cargo test golden -- --ignored --nocapture`.)
-Test này kiểm tra bộ đọc `.drp` bao trọn mọi đoạn mà XML cho (trừ clip phát ngược, đường XML
-chưa đọc đúng) và dùng cùng tập file media.
+Test này kiểm tra hai bộ đọc dùng cùng tập file media và cho cùng các đoạn (chỉ lệch vài khung do
+làm tròn).
 
 ## Phím tắt
 

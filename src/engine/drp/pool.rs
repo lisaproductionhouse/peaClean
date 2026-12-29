@@ -27,6 +27,8 @@ pub struct TimelineRef {
     pub name: String,
     pub sequence: String,
     pub fps: Option<f64>,
+    /// Thời điểm tạo (giây Unix).
+    pub created: Option<i64>,
 }
 
 #[derive(Debug, Default)]
@@ -65,6 +67,11 @@ impl Pool {
                     fps: sequence
                         .and_then(|found| child_text(found, "FrameRate"))
                         .and_then(blob::hex_f64),
+                    created: node
+                        .descendants()
+                        .find(|child| child.has_tag_name("Sm2Timeline"))
+                        .and_then(|found| child_text(found, "CreateTimeInSecs"))
+                        .and_then(|seconds| seconds.parse().ok()),
                 });
             }
 

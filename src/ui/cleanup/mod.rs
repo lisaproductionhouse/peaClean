@@ -56,6 +56,7 @@ pub fn render(
         })
         .child(tabs_row(state, p, cx));
 
+    let at_risk = cleanup::only_in_excluded(state);
     let body: AnyElement = match state.cleanup_view {
         CleanupView::Folders => workspace::scroll_body(folders::render(state, p, cx)),
         CleanupView::Review => review::render(state, inputs, p, cx),
@@ -68,16 +69,14 @@ pub fn render(
         .h_full()
         .bg(p.bg)
         .child(header)
-        .when(state.excluded_sequences() > 0, |this| {
-            this.child(excluded_banner(state.excluded_sequences(), p))
-        })
+        .when(at_risk > 0, |this| this.child(excluded_banner(at_risk, p)))
         .child(body)
         .child(action_bar(state, p, cx))
 }
 
-/// Đang bỏ bớt timeline trong dự án `.drp`: nhắc ở mọi góc nhìn, vì footage chỉ dùng ở đó sẽ
-/// bị đề xuất chuyển đi.
-fn excluded_banner(count: usize, p: &Palette) -> impl IntoElement {
+/// Dự án `.drp` còn timeline chưa chọn: nhắc ở mọi góc nhìn khi có file chỉ nằm ở đó, vì chúng
+/// sẽ bị đề xuất chuyển đi.
+fn excluded_banner(files: usize, p: &Palette) -> impl IntoElement {
     h_flex()
         .flex_none()
         .w_full()
@@ -94,7 +93,8 @@ fn excluded_banner(count: usize, p: &Palette) -> impl IntoElement {
                 .text_size(px(12.))
                 .text_color(p.warning)
                 .child(format!(
-                    "Đang bỏ {count} timeline ở cột trái: footage chỉ dùng ở đó bị coi là chưa dùng."
+                    "{files} file chỉ nằm ở timeline chưa chọn (cột trái): dọn dẹp sẽ coi là \
+                     chưa dùng."
                 )),
         )
 }

@@ -196,6 +196,26 @@ pub fn blocker(state: &AppState) -> Option<&'static str> {
     }
 }
 
+/// Số file chỉ được dùng ở các timeline chưa chọn: trang Dọn dẹp sẽ coi chúng là chưa dùng.
+pub fn only_in_excluded(state: &AppState) -> usize {
+    if state.excluded_sequences() == 0 {
+        return 0;
+    }
+    let used = used_set(state);
+    let mut seen = HashSet::new();
+    state
+        .timelines
+        .iter()
+        .flat_map(|timeline| &timeline.sequences)
+        .filter(|sequence| !sequence.included)
+        .flat_map(|sequence| {
+            let clips = sequence.clips.iter().map(|clip| &clip.source);
+            clips.chain(&sequence.referenced)
+        })
+        .filter(|path| !used.contains(path) && seen.insert(paths::normalize(path)))
+        .count()
+}
+
 /// Tập mọi file mà các timeline đang tính sử dụng: clip trên track video, mọi file khác được khai
 /// báo trong timeline (audio, timeline lồng...), và chính các file đã nạp (không bao giờ bị chuyển).
 pub fn used_set(state: &AppState) -> UsedSet {

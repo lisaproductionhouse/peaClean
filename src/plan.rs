@@ -307,7 +307,7 @@ pub fn prepare(state: &AppState) -> Result<Prepared, &'static str> {
         log: Vec::new(),
     };
 
-    // Timeline bị bỏ chọn: ghi rõ để người dùng không nhầm kết quả là của cả dự án.
+    // Timeline chưa chọn: ghi rõ để người dùng không nhầm kết quả là của cả dự án.
     let excluded: Vec<&str> = state
         .timelines
         .iter()
@@ -320,7 +320,7 @@ pub fn prepare(state: &AppState) -> Result<Prepared, &'static str> {
             &mut prepared.log,
             Tone::Info,
             format!(
-                "Không tính {} timeline đã bỏ chọn: {}",
+                "Không tính {} timeline chưa chọn: {}",
                 excluded.len(),
                 excluded.join(", ")
             ),

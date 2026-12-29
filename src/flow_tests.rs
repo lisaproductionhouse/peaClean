@@ -311,7 +311,7 @@ fn unreadable_timelines_say_why_and_conversion_waits_for_reading() {
 }
 
 #[test]
-fn timelines_of_a_resolve_project_can_be_switched_off() {
+fn a_resolve_project_counts_only_the_newest_timeline_by_default() {
     let scratch = Scratch::new("drp");
     let drp = fixture::project(&scratch.0);
     let footage = scratch.0.join("footage");
@@ -321,31 +321,40 @@ fn timelines_of_a_resolve_project_can_be_switched_off() {
     app.send(UiEvent::DropPaths(vec![drp]));
     let id = app.state.timelines[0].id;
     let status = |app: &App| app.state.timelines[0].status.clone();
+    let included = |app: &App| -> Vec<String> {
+        app.state.timelines[0]
+            .included()
+            .map(|sequence| sequence.name.clone())
+            .collect()
+    };
+    assert_eq!(included(&app), ["Final"]);
     assert_eq!(status(&app), TimelineStatus::Valid { clip_count: 3 });
-    assert_eq!(app.state.summary().valid, 2);
+    assert_eq!(app.state.summary().valid, 1);
     assert!(app
         .state
         .toasts
         .iter()
-        .any(|toast| toast.text.contains("có 2 timeline")));
+        .any(|toast| toast.text.contains("có 3 timeline, đang tính “Final”")));
+    // "Assembly" nằm trọn trong "Final": không có gì phải cảnh báo.
+    assert_eq!(crate::cleanup::only_in_excluded(&app.state), 0);
 
-    // Tính cả hai timeline: chỉ `unused.mp4` là thừa.
     app.send(UiEvent::AddScanFolders(vec![footage.clone()]));
     app.send(UiEvent::StartScan);
     assert_eq!(unused_names(&app), ["unused.mp4"]);
 
-    // Bỏ "Selects": C.mp4 chỉ nằm ở đó nên thành thừa, và kết quả quét cũ bị bỏ.
+    // Đổi sang chỉ "Assembly": C.mp4 được báo trước là chỉ nằm ở timeline khác, rồi thành thừa.
+    app.send(UiEvent::ToggleSequence(id, 0));
     app.send(UiEvent::ToggleSequence(id, 1));
     assert!(matches!(app.state.scan, ScanRun::Idle));
+    assert_eq!(included(&app), ["Assembly"]);
     assert_eq!(status(&app), TimelineStatus::Valid { clip_count: 2 });
-    assert_eq!(app.state.excluded_sequences(), 1);
+    assert_eq!(crate::cleanup::only_in_excluded(&app.state), 1);
     app.send(UiEvent::StartScan);
     assert_eq!(unused_names(&app), ["C.mp4", "unused.mp4"]);
 
     // Timeline cuối cùng không bỏ được.
     app.send(UiEvent::ToggleSequence(id, 0));
-    assert!(app.state.timelines[0].sequences[0].included);
-    assert_eq!(app.state.excluded_sequences(), 1);
+    assert_eq!(included(&app), ["Assembly"]);
 
     app.send(UiEvent::StartConvert);
     let ConvertRun::Finished(report) = &app.state.run else {
@@ -354,7 +363,7 @@ fn timelines_of_a_resolve_project_can_be_switched_off() {
     assert_eq!((report.total, report.created), (2, 2));
     let log: Vec<&str> = report.log.iter().map(|line| line.text.as_str()).collect();
     assert!(
-        log.contains(&"Không tính 1 timeline đã bỏ chọn: Selects"),
+        log.contains(&"Không tính 2 timeline chưa chọn: Final, Empty"),
         "{log:?}"
     );
     let a = fs::read_to_string(footage.join("A-proj.llc")).expect("có file A");
