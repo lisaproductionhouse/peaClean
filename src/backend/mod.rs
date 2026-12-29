@@ -26,6 +26,18 @@ pub enum TimelineInspection {
     },
     /// File không dùng được; `reason` là một dòng tiếng Việt hiển thị cho người dùng.
     Invalid { reason: String },
+    /// File dự án `.drp`: mỗi timeline bên trong là một kết quả riêng.
+    Project(Vec<ProjectTimeline>),
+}
+
+/// Một timeline bên trong file dự án `.drp`.
+#[derive(Clone, Debug)]
+pub struct ProjectTimeline {
+    pub name: String,
+    /// Số clip không đọc được nội dung: file bên trong có thể bị coi nhầm là chưa dùng.
+    pub unresolved: u32,
+    /// `Valid` hoặc `Invalid`.
+    pub result: TimelineInspection,
 }
 
 /// Kết quả ghi một file `.llc`.

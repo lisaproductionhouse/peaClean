@@ -166,7 +166,7 @@ pub fn render(
                 .text_size(px(12.))
                 .text_color(p.warning)
                 .child(format!(
-                    "Hơn một nửa số file media ({:.0}%) bị đánh dấu chưa dùng. Hãy kiểm tra đã nạp đủ file XML của mọi timeline chưa trước khi dọn.",
+                    "Hơn một nửa số file media ({:.0}%) bị đánh dấu chưa dùng. Hãy kiểm tra đã nạp đủ mọi timeline chưa trước khi dọn.",
                     report.unused_ratio() * 100.0
                 )),
         );

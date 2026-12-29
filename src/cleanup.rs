@@ -180,7 +180,13 @@ pub fn blocker(state: &AppState) -> Option<&'static str> {
     if state.is_reading() {
         return Some("Đang đọc timeline, vui lòng đợi");
     }
-    if state.summary().valid == 0 {
+    // Timeline không có clip hay file nào (ví dụ timeline rỗng trong .drp) không đủ để đối
+    // chiếu: mọi file sẽ bị coi là chưa dùng.
+    let comparable = state
+        .timelines
+        .iter()
+        .any(|entry| !entry.clips.is_empty() || !entry.referenced.is_empty());
+    if !comparable {
         return Some("Chưa có timeline hợp lệ để đối chiếu");
     }
     match state.folder_mode {
@@ -194,8 +200,9 @@ pub fn blocker(state: &AppState) -> Option<&'static str> {
     }
 }
 
-/// Tập mọi file mà các timeline đã nạp sử dụng: clip trên track video, mọi file khác được khai
-/// báo trong XML (audio, timeline lồng...), và chính các file timeline (không bao giờ bị chuyển).
+/// Tập mọi file mà các timeline đang có trong danh sách sử dụng: clip trên track video, mọi file
+/// khác mà timeline đụng tới (audio, timeline lồng...), và chính các file timeline / dự án (không
+/// bao giờ bị chuyển).
 pub fn used_set(state: &AppState) -> UsedSet {
     let mut used = UsedSet::default();
     for timeline in &state.timelines {

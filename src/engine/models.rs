@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 /// Một khoảng thời gian (đã áp dụng padding "Extension In/Out") trích xuất
 /// từ một `<clipitem>` trong Timeline XML, gắn với tên file media nguồn.
 ///
@@ -37,4 +39,29 @@ pub struct FileInfo {
     pub native_fps: f64,
     pub pathurl: Option<String>,
     pub duration_seconds: Option<f64>,
+}
+
+/// Một đoạn dùng trên track video, đã quy ra giây; file nguồn là đường dẫn hệ thống.
+#[derive(Debug, Clone)]
+pub struct Cut {
+    pub source: PathBuf,
+    /// Tên dùng khi đường dẫn không có tên file.
+    pub label: String,
+    pub start: f64,
+    pub end: f64,
+    /// Tổng thời lượng file nguồn (giây), nếu biết.
+    pub file_secs: Option<f64>,
+}
+
+/// Dữ kiện đọc được từ một timeline, chung cho `.xml` và `.drp`.
+#[derive(Debug, Default)]
+pub struct Extracted {
+    pub cuts: Vec<Cut>,
+    /// Mọi file timeline đụng tới (kể cả audio, timeline lồng): trang Dọn dẹp coi là đã dùng.
+    pub referenced: Vec<PathBuf>,
+    pub warnings: Vec<String>,
+    /// File đã tính lại điểm cắt vì đổi tốc độ hoặc phát ngược.
+    pub time_remap: Vec<String>,
+    /// File có FPS khác FPS timeline.
+    pub rate_mismatch: Vec<String>,
 }

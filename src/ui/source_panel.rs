@@ -275,6 +275,11 @@ fn timeline_row(
             p.text_muted,
         ),
     };
+    // Timeline lấy từ file dự án: ghi thêm tên file để phân biệt khi nạp nhiều dự án.
+    let sub_text = match entry.path.file_name() {
+        Some(file) if entry.from_project => format!("{sub_text} · {}", file.to_string_lossy()),
+        _ => sub_text,
+    };
     let hover_bg = p.hover;
 
     h_flex()

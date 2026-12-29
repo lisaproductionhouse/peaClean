@@ -106,6 +106,11 @@ pub struct TimelineEntry {
     pub referenced: Vec<PathBuf>,
     /// Cảnh báo và ghi chú khi đọc file, hiện trong nhật ký chuyển đổi.
     pub notes: Vec<LogLine>,
+    /// Mục này là một timeline trong file dự án `.drp`: `file_name` là tên timeline, `path` là
+    /// file dự án.
+    pub from_project: bool,
+    /// Số clip không đọc được nội dung (chỉ `.drp`): file bên trong có thể bị coi là chưa dùng.
+    pub unresolved: u32,
 }
 
 impl TimelineEntry {
@@ -128,6 +133,8 @@ impl TimelineEntry {
             clips,
             referenced: Vec::new(),
             notes: Vec::new(),
+            from_project: false,
+            unresolved: 0,
         }
     }
 }
@@ -318,7 +325,7 @@ impl FilterKind {
             }
             FilterKind::MaxSegments => "Chỉ xuất .llc nếu số đoạn cắt (sau khi gộp) ít hơn con số này.",
             FilterKind::SourceExists => {
-                "Chỉ xuất .llc nếu tìm thấy file media gốc trên ổ cứng theo đường dẫn ghi trong XML."
+                "Chỉ xuất .llc nếu tìm thấy file media gốc trên ổ cứng theo đường dẫn ghi trong timeline."
             }
         }
     }

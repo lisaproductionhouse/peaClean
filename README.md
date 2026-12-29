@@ -7,7 +7,8 @@ Hai việc chính, đều dựa trên các file timeline đã nạp:
 2. Tìm clip quay thừa và chuyển vào khu vực chờ xóa an toàn (`Trash`).
 
 **Trạng thái:** giao diện GPUI đã nối với lõi xử lý thật (chuyển từ bản egui): đọc FCP7 XML,
-ghi `.llc`, duyệt thư mục và chuyển file đều đụng tới đĩa thật, chạy ở luồng nền.
+ghi `.llc`, duyệt thư mục và chuyển file đều đụng tới đĩa thật, chạy ở luồng nền. Ứng dụng cũng
+đọc thẳng file dự án `.drp` của DaVinci Resolve (xem phần "Dự án .drp").
 
 ## Chạy thử
 
@@ -32,8 +33,9 @@ Cửa sổ mặc định 960x640 (nhỏ nhất 900x600); bố cục được că
 
 Thử ngay:
 
-1. Trong DaVinci Resolve xuất timeline dạng **FCP 7 XML** (`.xml`), rồi kéo file vào cửa sổ hoặc
-   bấm "Chọn file…". `.fcpxml` và `.drp` hiện chưa đọc được (sẽ báo lý do ngay trên dòng file).
+1. Trong DaVinci Resolve xuất timeline dạng **FCP 7 XML** (`.xml`), hoặc xuất cả dự án (`.drp`),
+   rồi kéo file vào cửa sổ hoặc bấm "Chọn file…". `.fcpxml` hiện chưa đọc được (sẽ báo lý do ngay
+   trên dòng file).
 2. Sang trang Chuyển đổi LLC, đổi khoảng an toàn, bật vài bộ lọc, chọn thư mục xuất, **đóng ứng
    dụng rồi mở lại**: thiết lập được khôi phục, còn danh sách timeline và thư mục thì bắt đầu trống.
 3. Trang Chuyển đổi LLC: tab Xem trước (danh sách ảo hóa), bấm Chuyển đổi. Khi xong có thông báo
@@ -59,7 +61,7 @@ Bước "Xác nhận di chuyển" cố ý không có phím tắt: phải bấm c
 Khoảng an toàn, bật/tắt và giá trị của 4 bộ lọc, tùy chọn lưu cạnh file gốc và thư mục xuất được lưu
 vào file chữ `peaLLC/settings.conf` trong thư mục cấu hình của hệ điều hành
 (`%APPDATA%` trên Windows, `~/Library/Application Support` trên macOS, `~/.config` trên Linux).
-Danh sách file XML và thư mục footage không được lưu. Xóa file này để về mặc định.
+Danh sách timeline và thư mục footage không được lưu. Xóa file này để về mặc định.
 
 ## Cấu trúc
 
@@ -79,9 +81,11 @@ src/
 ├─ backend/
 │  ├─ mod.rs        trait `Backend`
 │  └─ real.rs       `RealBackend`: nối trait với `engine/`
-├─ engine/          LÕI XỬ LÝ (thuần Rust, chuyển từ bản egui)
-│  ├─ xml_parser.rs đọc FCP7 XML: clipitem, Time Remap, khác FPS
-│  ├─ timeline.rs   từ kết quả đọc XML ra dữ kiện từng file media
+├─ engine/          LÕI XỬ LÝ (thuần Rust, chuyển từ bản egui; riêng drp/ là phần mới)
+│  ├─ xml_parser.rs đọc FCP7 XML: clipitem, chuyển cảnh, Time Remap, phát ngược, khác FPS
+│  ├─ drp/          đọc dự án .drp (mod: ghép; pool: media pool; sequence: track;
+│  │                retime: đổi tốc độ; blob: khối dữ liệu nhị phân)
+│  ├─ timeline.rs   từ kết quả đọc XML / .drp ra dữ kiện từng file media
 │  ├─ pathurl.rs    đổi `pathurl` trong XML ra đường dẫn hệ điều hành
 │  ├─ llc.rs        nội dung và ghi file `.llc`
 │  ├─ scan.rs       liệt kê mọi file, gắn file đi kèm vào video/audio/ảnh
@@ -90,7 +94,7 @@ src/
 ├─ theme.rs         bảng màu "Graphite & Pea" + áp vào theme GPUI Kit
 └─ ui/              THÀNH PHẦN GIAO DIỆN
    ├─ mod.rs            `send` / `emit`: phát UiEvent từ giao diện
-   ├─ source_panel.rs   cột trái: logo + phiên bản, nạp Timeline XML dùng chung, dòng trạng thái
+   ├─ source_panel.rs   cột trái: logo + phiên bản, nạp timeline dùng chung, dòng trạng thái
    ├─ workspace.rs      cột phải: định tuyến trang, tiêu đề, hàng tab, dải nguồn, khung cuộn
    ├─ convert/          trang Chuyển đổi LLC (mod, config, preview, result)
    ├─ cleanup/          trang Dọn dẹp clip (mod, folders, relink, review, result)
@@ -128,7 +132,7 @@ phải cao đúng `ROW_HEIGHT`.
 
 Trang Dọn dẹp clip có hai chế độ, mặc định là Tự động:
 
-- **Tự động:** quét các thư mục chứa file video mà timeline dùng (theo đường dẫn trong XML). Audio và
+- **Tự động:** quét các thư mục chứa file video mà timeline dùng (theo đường dẫn trong timeline). Audio và
   ảnh tĩnh không tính khi tìm thư mục. Gốc ổ đĩa, thư mục người dùng và thư mục chung (Desktop,
   Documents, Downloads, Movies, Music, Pictures, Videos) không được quét tự động. Thư mục con chỉ được
   quét khi bật "Gồm thư mục con". Có thể bỏ từng thư mục khỏi lần quét.
@@ -138,9 +142,27 @@ Trang Dọn dẹp clip có hai chế độ, mặc định là Tự động:
 - **Tùy chọn:** tự thêm thư mục như trước; thư mục con luôn được quét. Thả thư mục vào trang Dọn dẹp
   clip cũng chuyển sang chế độ này.
 
+## Dự án .drp
+
+File `.drp` (Resolve: Project Manager ▸ Export Project) là một file ZIP chứa mọi timeline của dự án.
+Định dạng này không có tài liệu chính thức; bộ đọc đã được đối chiếu với FCP7 XML xuất từ cùng
+timeline bằng Resolve 21. Chỉ đọc, không ghi gì vào file dự án.
+
+- Mỗi timeline là một mục ở cột trái (tên timeline, kèm tên file dự án). Không cần timeline nào thì
+  bấm `x`. Dọn dẹp clip giữ mọi file mà các mục còn trong danh sách dùng tới.
+- Nạp lại cùng file `.drp` sẽ đọc lại và liệt kê đủ timeline (kể cả mục đã bỏ), không bị trùng. File
+  lỗi ở lần nạp lại thì giữ nội dung cũ.
+- Đoạn cắt tính từ clip trên mọi track video, gồm cả phần chuyển cảnh, đổi tốc độ và phát ngược.
+  File audio, file trong composition Fusion và timeline lồng được tính là đang dùng.
+- Chưa tính đoạn cắt **bên trong** clip lồng (timeline, compound, multicam): file bên trong vẫn được
+  giữ khi dọn dẹp, nhưng `.llc` không có đoạn của chúng. Nhật ký chuyển đổi có cảnh báo.
+- Đổi tốc độ dạng mượt (ease) chỉ tính gần đúng; nhật ký ghi tên clip cần kiểm tra.
+- Có clip không đọc được nội dung thì ứng dụng báo trước khi quét, vì file bên trong clip đó có thể
+  bị coi là chưa dùng.
+
 ## Việc nền và an toàn dữ liệu
 
-- Đọc XML, liệt kê thư mục, ghi `.llc` và chuyển file chạy trên `background_executor`; giao diện
+- Đọc timeline (XML, `.drp`), liệt kê thư mục, ghi `.llc` và chuyển file chạy trên `background_executor`; giao diện
   chỉ nhận kết quả qua `UiEvent`. Ghi `.llc` và chuyển file làm lần lượt từng file/clip; bấm Hủy thì
   việc đang dở vẫn làm xong, phần còn lại dừng.
 - Không bao giờ xóa footage và không ghi đè khi chuyển: đích đã có thì thêm hậu tố ` (2)`. Khác ổ
@@ -160,3 +182,4 @@ Trang Dọn dẹp clip có hai chế độ, mặc định là Tự động:
 6. Hoàn thiện (xong): ghi nhớ thiết lập, thông báo nổi, phím tắt, danh sách xem trước ảo hóa, sửa bố
    cục, khung sườn backend thật.
 7. Nối lõi xử lý của bản egui (xong).
+8. Đọc dự án `.drp` (xong).
