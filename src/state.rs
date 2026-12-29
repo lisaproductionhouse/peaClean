@@ -91,6 +91,21 @@ pub struct ClipFacts {
     pub segments: Vec<(f64, f64)>,
 }
 
+/// Dữ kiện về MỘT timeline nằm trong file đã nạp. File XML có đúng một; dự án DaVinci Resolve
+/// (`.drp`) có thể có nhiều.
+#[derive(Clone, Debug)]
+pub struct SequenceFacts {
+    pub name: String,
+    /// Có tính timeline này khi xuất .llc và dọn dẹp không (người dùng bật/tắt).
+    pub included: bool,
+    /// Các clip trên track video.
+    pub clips: Vec<ClipFacts>,
+    /// Mọi file media được khai báo trong timeline (kể cả audio): coi là đã dùng khi dọn dẹp.
+    pub referenced: Vec<PathBuf>,
+    /// Cảnh báo và ghi chú khi đọc file, hiện trong nhật ký chuyển đổi.
+    pub notes: Vec<LogLine>,
+}
+
 /// Một file timeline đã nạp vào phiên làm việc.
 #[derive(Clone, Debug)]
 pub struct TimelineEntry {
@@ -100,21 +115,12 @@ pub struct TimelineEntry {
     /// Phần mở rộng viết hoa để hiện làm nhãn: "XML", "FCPXML", "DRP"...
     pub kind: String,
     pub status: TimelineStatus,
-    /// Các clip tìm thấy trong timeline (rỗng nếu file không hợp lệ).
-    pub clips: Vec<ClipFacts>,
-    /// Mọi file media được khai báo trong timeline (kể cả audio): coi là đã dùng khi dọn dẹp.
-    pub referenced: Vec<PathBuf>,
-    /// Cảnh báo và ghi chú khi đọc file, hiện trong nhật ký chuyển đổi.
-    pub notes: Vec<LogLine>,
-    /// Mục này là một timeline trong file dự án `.drp`: `file_name` là tên timeline, `path` là
-    /// file dự án.
-    pub from_project: bool,
-    /// Số clip không đọc được nội dung (chỉ `.drp`): file bên trong có thể bị coi là chưa dùng.
-    pub unresolved: u32,
+    /// Các timeline trong file (rỗng nếu file chưa đọc xong hoặc không hợp lệ).
+    pub sequences: Vec<SequenceFacts>,
 }
 
 impl TimelineEntry {
-    pub fn new(id: TimelineId, path: PathBuf, status: TimelineStatus, clips: Vec<ClipFacts>) -> Self {
+    pub fn new(id: TimelineId, path: PathBuf, status: TimelineStatus) -> Self {
         let file_name = path
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
@@ -130,12 +136,23 @@ impl TimelineEntry {
             file_name,
             kind,
             status,
-            clips,
-            referenced: Vec::new(),
-            notes: Vec::new(),
-            from_project: false,
-            unresolved: 0,
+            sequences: Vec::new(),
         }
+    }
+
+    /// Các timeline trong file mà người dùng đang tính.
+    pub fn included(&self) -> impl Iterator<Item = &SequenceFacts> {
+        self.sequences.iter().filter(|sequence| sequence.included)
+    }
+
+    /// Số file media khác nhau trên các timeline đang tính.
+    pub fn clip_count(&self) -> u32 {
+        let unique: HashSet<String> = self
+            .included()
+            .flat_map(|sequence| &sequence.clips)
+            .map(|clip| paths::normalize(&clip.source))
+            .collect();
+        unique.len() as u32
     }
 }
 
@@ -1313,6 +1330,15 @@ impl AppState {
         self.timelines.iter().any(|entry| entry.path.as_path() == path)
     }
 
+    /// Số timeline (nằm trong các file `.drp`) mà người dùng đang bỏ, không tính.
+    pub fn excluded_sequences(&self) -> usize {
+        self.timelines
+            .iter()
+            .flat_map(|entry| &entry.sequences)
+            .filter(|sequence| !sequence.included)
+            .count()
+    }
+
     pub fn summary(&self) -> SourceSummary {
         let mut summary = SourceSummary {
             total: self.timelines.len(),
@@ -1324,9 +1350,11 @@ impl AppState {
         for entry in &self.timelines {
             match &entry.status {
                 TimelineStatus::Valid { .. } => {
-                    summary.valid += 1;
-                    for clip in &entry.clips {
-                        unique.insert(paths::normalize(&clip.source));
+                    for sequence in entry.included() {
+                        summary.valid += 1;
+                        for clip in &sequence.clips {
+                            unique.insert(paths::normalize(&clip.source));
+                        }
                     }
                 }
                 TimelineStatus::Warning { .. } => summary.warnings += 1,

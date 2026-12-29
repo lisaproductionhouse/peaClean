@@ -10,7 +10,7 @@
 //! AppRoot::render đọc AppState ─▶ ui::* dựng giao diện
 //! ```
 //!
-//! `engine/` là lõi xử lý (đọc FCP7 XML, ghi .llc, quét thư mục, di chuyển file), Rust thuần.
+//! `engine/` là lõi xử lý (đọc FCP7 XML và dự án `.drp`, ghi .llc, quét thư mục, di chuyển file), Rust thuần.
 
 // Ẩn cửa sổ console trên Windows khi build ở chế độ release (vẫn hiện ở debug để xem log).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]

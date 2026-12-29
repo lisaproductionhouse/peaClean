@@ -35,7 +35,7 @@ const SHARED_DIRS: &[&str] = &[
 ];
 
 /// Tỷ lệ video/audio/ảnh "chưa dùng" vượt mức này thì cảnh báo người dùng kiểm tra đã nạp đủ
-/// XML chưa.
+/// timeline chưa.
 pub const UNUSED_WARN_RATIO: f64 = 0.5;
 
 /// Các cặp (cha, con) trong danh sách: thư mục cha chứa thư mục con.
@@ -70,11 +70,13 @@ pub fn is_holding_dir(name: &str) -> bool {
 pub fn footage_files(state: &AppState) -> Vec<PathBuf> {
     let mut seen = HashSet::new();
     let mut files = Vec::new();
-    for timeline in &state.timelines {
-        for clip in &timeline.clips {
-            if is_footage(&clip.source) && seen.insert(paths::normalize(&clip.source)) {
-                files.push(clip.source.clone());
-            }
+    let sequences = state
+        .timelines
+        .iter()
+        .flat_map(|timeline| timeline.included());
+    for clip in sequences.flat_map(|sequence| &sequence.clips) {
+        if is_footage(&clip.source) && seen.insert(paths::normalize(&clip.source)) {
+            files.push(clip.source.clone());
         }
     }
     files
@@ -180,13 +182,7 @@ pub fn blocker(state: &AppState) -> Option<&'static str> {
     if state.is_reading() {
         return Some("Đang đọc timeline, vui lòng đợi");
     }
-    // Timeline không có clip hay file nào (ví dụ timeline rỗng trong .drp) không đủ để đối
-    // chiếu: mọi file sẽ bị coi là chưa dùng.
-    let comparable = state
-        .timelines
-        .iter()
-        .any(|entry| !entry.clips.is_empty() || !entry.referenced.is_empty());
-    if !comparable {
+    if state.summary().valid == 0 {
         return Some("Chưa có timeline hợp lệ để đối chiếu");
     }
     match state.folder_mode {
@@ -200,18 +196,39 @@ pub fn blocker(state: &AppState) -> Option<&'static str> {
     }
 }
 
-/// Tập mọi file mà các timeline đang có trong danh sách sử dụng: clip trên track video, mọi file
-/// khác mà timeline đụng tới (audio, timeline lồng...), và chính các file timeline / dự án (không
-/// bao giờ bị chuyển).
+/// Số file chỉ được dùng ở các timeline chưa chọn: trang Dọn dẹp sẽ coi chúng là chưa dùng.
+pub fn only_in_excluded(state: &AppState) -> usize {
+    if state.excluded_sequences() == 0 {
+        return 0;
+    }
+    let used = used_set(state);
+    let mut seen = HashSet::new();
+    state
+        .timelines
+        .iter()
+        .flat_map(|timeline| &timeline.sequences)
+        .filter(|sequence| !sequence.included)
+        .flat_map(|sequence| {
+            let clips = sequence.clips.iter().map(|clip| &clip.source);
+            clips.chain(&sequence.referenced)
+        })
+        .filter(|path| !used.contains(path) && seen.insert(paths::normalize(path)))
+        .count()
+}
+
+/// Tập mọi file mà các timeline đang tính sử dụng: clip trên track video, mọi file khác được khai
+/// báo trong timeline (audio, timeline lồng...), và chính các file đã nạp (không bao giờ bị chuyển).
 pub fn used_set(state: &AppState) -> UsedSet {
     let mut used = UsedSet::default();
     for timeline in &state.timelines {
         used.insert(&timeline.path);
-        for clip in &timeline.clips {
-            used.insert(&clip.source);
-        }
-        for file in &timeline.referenced {
-            used.insert(file);
+        for sequence in timeline.included() {
+            for clip in &sequence.clips {
+                used.insert(&clip.source);
+            }
+            for file in &sequence.referenced {
+                used.insert(file);
+            }
         }
     }
     used

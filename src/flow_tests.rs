@@ -9,6 +9,7 @@ use std::sync::Arc;
 use crate::backend::{Backend, RealBackend};
 use crate::controller::Controller;
 use crate::effects::{self, Effect};
+use crate::engine::drp::fixture;
 use crate::events::UiEvent;
 use crate::state::{
     AppState, ConvertRun, ExtendEdge, FolderMode, MoveRun, Page, ScanRun, TimelineStatus,
@@ -303,7 +304,73 @@ fn unreadable_timelines_say_why_and_conversion_waits_for_reading() {
             _ => "",
         })
         .collect();
-    assert_eq!(reasons, ["Không phải file .drp", "File XML bị lỗi cú pháp"]);
+    assert_eq!(
+        reasons,
+        ["Không phải file dự án Resolve", "File XML bị lỗi cú pháp"]
+    );
+}
+
+#[test]
+fn a_resolve_project_counts_only_the_newest_timeline_by_default() {
+    let scratch = Scratch::new("drp");
+    let drp = fixture::project(&scratch.0);
+    let footage = scratch.0.join("footage");
+    scratch.file("footage/unused.mp4", "video");
+
+    let mut app = App::new();
+    app.send(UiEvent::DropPaths(vec![drp]));
+    let id = app.state.timelines[0].id;
+    let status = |app: &App| app.state.timelines[0].status.clone();
+    let included = |app: &App| -> Vec<String> {
+        app.state.timelines[0]
+            .included()
+            .map(|sequence| sequence.name.clone())
+            .collect()
+    };
+    assert_eq!(included(&app), ["Final"]);
+    assert_eq!(status(&app), TimelineStatus::Valid { clip_count: 3 });
+    assert_eq!(app.state.summary().valid, 1);
+    assert!(app
+        .state
+        .toasts
+        .iter()
+        .any(|toast| toast.text.contains("có 3 timeline, đang tính “Final”")));
+    // "Assembly" nằm trọn trong "Final": không có gì phải cảnh báo.
+    assert_eq!(crate::cleanup::only_in_excluded(&app.state), 0);
+
+    app.send(UiEvent::AddScanFolders(vec![footage.clone()]));
+    app.send(UiEvent::StartScan);
+    assert_eq!(unused_names(&app), ["unused.mp4"]);
+
+    // Đổi sang chỉ "Assembly": C.mp4 được báo trước là chỉ nằm ở timeline khác, rồi thành thừa.
+    app.send(UiEvent::ToggleSequence(id, 0));
+    app.send(UiEvent::ToggleSequence(id, 1));
+    assert!(matches!(app.state.scan, ScanRun::Idle));
+    assert_eq!(included(&app), ["Assembly"]);
+    assert_eq!(status(&app), TimelineStatus::Valid { clip_count: 2 });
+    assert_eq!(crate::cleanup::only_in_excluded(&app.state), 1);
+    app.send(UiEvent::StartScan);
+    assert_eq!(unused_names(&app), ["C.mp4", "unused.mp4"]);
+
+    // Timeline cuối cùng không bỏ được.
+    app.send(UiEvent::ToggleSequence(id, 0));
+    assert_eq!(included(&app), ["Assembly"]);
+
+    app.send(UiEvent::StartConvert);
+    let ConvertRun::Finished(report) = &app.state.run else {
+        panic!("chưa chuyển đổi xong");
+    };
+    assert_eq!((report.total, report.created), (2, 2));
+    let log: Vec<&str> = report.log.iter().map(|line| line.text.as_str()).collect();
+    assert!(
+        log.contains(&"Không tính 2 timeline chưa chọn: Final, Empty"),
+        "{log:?}"
+    );
+    let a = fs::read_to_string(footage.join("A-proj.llc")).expect("có file A");
+    for segment in ["start: 10.0,", "end: 14.4,", "start: 88.0,", "end: 90.0,"] {
+        assert!(a.contains(segment), "{segment}: {a}");
+    }
+    assert!(!footage.join("C-proj.llc").exists());
 }
 
 /// Thư mục chế độ Tự động đang chọn, kèm số file video timeline dùng trong đó.
@@ -497,196 +564,4 @@ fn nothing_can_move_while_a_rescan_is_still_locating_footage() {
     }
     assert!(app.state.auto.relinking);
     assert!(matches!(app.state.scan, ScanRun::Idle));
-}
-
-// ---------------------------------------------------------------------------
-// Dự án .drp
-// ---------------------------------------------------------------------------
-
-/// Một timeline thử: tên và các clip (file media, khung vào, số khung), nối tiếp nhau.
-type ProjectClips<'a> = (&'a str, &'a [(&'a Path, u32, u32)]);
-
-/// File `.drp` tối giản, 25 fps: media pool và mỗi timeline một `SeqContainer`.
-fn drp_project(timelines: &[ProjectClips]) -> Vec<u8> {
-    let mut entries = Vec::new();
-    let mut items = String::new();
-    for (index, (name, clips)) in timelines.iter().enumerate() {
-        items.push_str(&format!(
-            "<Element><Sm2MpTimelineClip DbId=\"p{index}\"><TimelineSharedHandle>\
-             <Sm2Timeline DbId=\"t{index}\"><Name>{name}</Name><Sequence>\
-             <Sm2Sequence DbId=\"s{index}\"><FrameRate>0000000000003940</FrameRate>\
-             </Sm2Sequence></Sequence></Sm2Timeline></TimelineSharedHandle>\
-             </Sm2MpTimelineClip></Element>"
-        ));
-        let mut position = 90_000;
-        let mut track = String::new();
-        for (media, frame_in, length) in *clips {
-            let file = media.file_name().expect("có tên file").to_string_lossy();
-            track.push_str(&format!(
-                "<Element><Sm2TiVideoClip><Name>{file}</Name><Start>{position}</Start>\
-                 <Duration>{length}</Duration><In>{frame_in}</In>\
-                 <MediaFilePath>{}</MediaFilePath></Sm2TiVideoClip></Element>",
-                media.display()
-            ));
-            position += length;
-        }
-        entries.push((
-            format!("SeqContainer/s{index}.xml"),
-            format!(
-                "<Sm2SequenceContainer><VideoTrackVec><Element><Sm2TiTrack>\
-                 <Sequence>s{index}</Sequence><Items>{track}</Items></Sm2TiTrack></Element>\
-                 </VideoTrackVec></Sm2SequenceContainer>"
-            ),
-        ));
-    }
-    entries.push((
-        "MediaPool/Master/MpFolder.xml".to_string(),
-        format!("<Sm2MpFolder DbId=\"f\"><MediaVec>{items}</MediaVec></Sm2MpFolder>"),
-    ));
-    stored_zip(&entries)
-}
-
-/// File ZIP không nén (mỗi mục là tên và nội dung).
-fn stored_zip(entries: &[(String, String)]) -> Vec<u8> {
-    let mut out = Vec::new();
-    let mut directory = Vec::new();
-    for (name, content) in entries {
-        let offset = out.len() as u32;
-        let size = content.len() as u32;
-        // Phần giống nhau của hai header: phiên bản, cờ, cách nén (0), giờ ngày, CRC, kích
-        // thước, độ dài tên và phần phụ.
-        let mut common = Vec::new();
-        common.extend(20u16.to_le_bytes());
-        common.extend([0u8; 8]);
-        common.extend(crc32(content.as_bytes()).to_le_bytes());
-        common.extend(size.to_le_bytes());
-        common.extend(size.to_le_bytes());
-        common.extend((name.len() as u16).to_le_bytes());
-        common.extend([0u8; 2]);
-
-        out.extend(0x0403_4b50u32.to_le_bytes());
-        out.extend(&common);
-        out.extend(name.as_bytes());
-        out.extend(content.as_bytes());
-
-        directory.extend(0x0201_4b50u32.to_le_bytes());
-        directory.extend(20u16.to_le_bytes());
-        directory.extend(&common);
-        directory.extend([0u8; 10]);
-        directory.extend(offset.to_le_bytes());
-        directory.extend(name.as_bytes());
-    }
-    let start = out.len() as u32;
-    let count = entries.len() as u16;
-    out.extend(&directory);
-    out.extend(0x0605_4b50u32.to_le_bytes());
-    out.extend([0u8; 4]);
-    out.extend(count.to_le_bytes());
-    out.extend(count.to_le_bytes());
-    out.extend((directory.len() as u32).to_le_bytes());
-    out.extend(start.to_le_bytes());
-    out.extend([0u8; 2]);
-    out
-}
-
-fn crc32(data: &[u8]) -> u32 {
-    !data.iter().fold(!0u32, |crc, &byte| {
-        (0..8).fold(crc ^ u32::from(byte), |crc, _| {
-            (crc >> 1) ^ (0xEDB8_8320 & 0u32.wrapping_sub(crc & 1))
-        })
-    })
-}
-
-fn timeline_names(app: &App) -> Vec<&str> {
-    app.state
-        .timelines
-        .iter()
-        .map(|entry| entry.file_name.as_str())
-        .collect()
-}
-
-#[test]
-fn a_project_lists_each_timeline_and_loading_it_again_restores_removed_ones() {
-    let scratch = Scratch::new("project");
-    let a = scratch.file("footage/A.mp4", "video");
-    let b = scratch.file("footage/B.mp4", "video");
-    let project = scratch.0.join("show.drp");
-    let bytes = drp_project(&[
-        ("Draft1", &[(&a, 25, 25)]),
-        ("Draft2", &[(&b, 50, 50), (&a, 100, 25)]),
-    ]);
-    fs::write(&project, bytes).expect("ghi file dự án");
-
-    let mut app = App::new();
-    app.send(UiEvent::SelectPage(Page::Convert));
-    app.send(UiEvent::DropPaths(vec![project.clone()]));
-    assert_eq!(timeline_names(&app), ["Draft1", "Draft2"]);
-    assert!(app.state.timelines.iter().all(|entry| {
-        entry.from_project
-            && entry.kind == "DRP"
-            && matches!(entry.status, TimelineStatus::Valid { .. })
-    }));
-    assert_eq!(app.state.status.text, "Đã nạp 2 timeline");
-
-    let first = app.state.timelines[0].id;
-    app.send(UiEvent::RemoveTimeline(first));
-    assert_eq!(timeline_names(&app), ["Draft2"]);
-    app.send(UiEvent::DropPaths(vec![project.clone()]));
-    assert_eq!(timeline_names(&app), ["Draft1", "Draft2"]);
-
-    app.send(UiEvent::StartConvert);
-    let llc = fs::read_to_string(scratch.0.join("footage/A-proj.llc")).expect("có file .llc");
-    assert!(llc.contains("start: 1.0,") && llc.contains("end: 2.0,"));
-    assert!(llc.contains("start: 4.0,") && llc.contains("end: 5.0,"));
-
-    // Nạp lại mà file đã hỏng: giữ nguyên các timeline đang có.
-    fs::write(&project, "hỏng").expect("ghi file dự án");
-    app.send(UiEvent::DropPaths(vec![project]));
-    assert_eq!(timeline_names(&app), ["Draft1", "Draft2"]);
-    assert_eq!(
-        app.state.status.text,
-        "Không đọc lại được show.drp: Không phải file .drp. Giữ các timeline đã nạp trước đó."
-    );
-}
-
-#[test]
-fn cleanup_keeps_the_files_of_every_listed_project_timeline() {
-    let scratch = Scratch::new("project_cleanup");
-    let a = scratch.file("footage/A.mp4", "video");
-    let b = scratch.file("footage/B.mp4", "video");
-    scratch.file("footage/C.mp4", "video");
-    let project = scratch.0.join("show.drp");
-    let bytes = drp_project(&[("Draft1", &[(&a, 0, 25)]), ("Draft2", &[(&b, 0, 25)])]);
-    fs::write(&project, bytes).expect("ghi file dự án");
-
-    let mut app = App::new();
-    app.send(UiEvent::DropPaths(vec![project]));
-    app.send(UiEvent::AddScanFolders(vec![scratch.0.join("footage")]));
-    app.send(UiEvent::StartScan);
-    assert_eq!(unused_names(&app), ["C.mp4"]);
-
-    // Bỏ Draft2 khỏi danh sách thì file chỉ nó dùng thành chưa dùng.
-    let second = app.state.timelines[1].id;
-    app.send(UiEvent::RemoveTimeline(second));
-    app.send(UiEvent::StartScan);
-    assert_eq!(unused_names(&app), ["B.mp4", "C.mp4"]);
-}
-
-#[test]
-fn an_empty_project_timeline_is_not_enough_to_scan() {
-    let scratch = Scratch::new("project_empty");
-    scratch.file("footage/A.mp4", "video");
-    let project = scratch.0.join("empty.drp");
-    fs::write(&project, drp_project(&[("Timeline 1", &[])])).expect("ghi file dự án");
-
-    let mut app = App::new();
-    app.send(UiEvent::DropPaths(vec![project]));
-    assert_eq!(
-        app.state.timelines[0].status,
-        TimelineStatus::Valid { clip_count: 0 }
-    );
-    app.send(UiEvent::AddScanFolders(vec![scratch.0.join("footage")]));
-    app.send(UiEvent::StartScan);
-    assert!(matches!(app.state.scan, ScanRun::Idle));
-    assert_eq!(app.state.status.text, "Chưa có timeline hợp lệ để đối chiếu");
 }

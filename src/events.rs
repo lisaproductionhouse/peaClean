@@ -27,6 +27,8 @@ pub enum UiEvent {
     RemoveTimeline(TimelineId),
     /// Xóa tất cả timeline khỏi danh sách.
     ClearTimelines,
+    /// Bật/tắt một timeline (theo thứ tự trong file) của một dự án `.drp`.
+    ToggleSequence(TimelineId, usize),
     /// Tác vụ nền đã đọc xong một file timeline.
     TimelineInspected(TimelineId, TimelineInspection),
     /// Không mở được hộp thoại chọn file của hệ điều hành.

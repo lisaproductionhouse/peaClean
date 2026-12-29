@@ -10,7 +10,7 @@
 //! các file video ở luồng nền rồi tính thư mục rà soát từ nơi tìm thấy chúng.
 
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::backend::{Backend, ExportOutcome, MoveOutcome, TimelineInspection};
@@ -27,6 +27,8 @@ use crate::state::{
 };
 
 const BUSY_MOVING: &str = "Đang di chuyển file: đợi xong hoặc bấm Hủy trước khi đổi timeline";
+const LAST_SEQUENCE: &str =
+    "Cần giữ ít nhất một timeline; muốn bỏ cả file thì xóa nó khỏi danh sách";
 const BUSY_SCANNING: &str = "Đang quét: hãy đợi quét xong hoặc hủy trước khi đổi danh sách thư mục";
 const NO_FOOTAGE_FOLDER: &str = "Chưa tìm được thư mục footage nào để quét";
 
@@ -69,6 +71,7 @@ impl Controller {
             UiEvent::DropPaths(paths) => self.handle_drop(state, paths, &mut effects),
             UiEvent::RemoveTimeline(id) => remove_timeline(state, id),
             UiEvent::ClearTimelines => clear_timelines(state),
+            UiEvent::ToggleSequence(id, index) => toggle_sequence(state, id, index),
             UiEvent::TimelineInspected(id, inspection) => apply_inspection(state, id, inspection),
 
             UiEvent::SetExtend(edge, seconds) => {
@@ -260,6 +263,7 @@ fn affects_plan(event: &UiEvent) -> bool {
         UiEvent::DropPaths(_)
             | UiEvent::RemoveTimeline(_)
             | UiEvent::ClearTimelines
+            | UiEvent::ToggleSequence(..)
             | UiEvent::TimelineInspected(..)
             | UiEvent::SetExtend(..)
             | UiEvent::SetFilterEnabled(..)
@@ -289,17 +293,7 @@ fn add_timelines(state: &mut AppState, paths: Vec<PathBuf>, effects: &mut Vec<Ef
     let mut skipped = 0usize;
 
     for path in paths {
-        // File dự án được phép nạp lại (để cập nhật, hoặc lấy lại timeline đã xóa), trừ khi đang
-        // đọc dở. File chứa một timeline mà đã có trong danh sách thì bỏ qua.
-        let duplicate = if is_project(&path) {
-            state
-                .timelines
-                .iter()
-                .any(|entry| entry.path == path && entry.status == TimelineStatus::Reading)
-        } else {
-            state.has_path(&path)
-        };
-        if duplicate {
+        if state.has_path(&path) {
             skipped += 1;
             continue;
         }
@@ -308,14 +302,13 @@ fn add_timelines(state: &mut AppState, paths: Vec<PathBuf>, effects: &mut Vec<Ef
             id,
             path.clone(),
             TimelineStatus::Reading,
-            Vec::new(),
         ));
         added.push(id);
         effects.push(Effect::InspectTimeline { id, path });
     }
 
     if added.is_empty() {
-        state.status = summarize_import(0, skipped, 0, "file");
+        state.status = summarize_import(0, skipped, 0);
         return;
     }
 
@@ -330,106 +323,22 @@ fn add_timelines(state: &mut AppState, paths: Vec<PathBuf>, effects: &mut Vec<Ef
 
 fn apply_inspection(state: &mut AppState, id: TimelineId, inspection: TimelineInspection) {
     // Không tìm thấy nghĩa là người dùng đã xóa file khỏi danh sách trong lúc đang đọc.
-    if let Some(index) = state.timelines.iter().position(|entry| entry.id == id) {
-        if is_project(&state.timelines[index].path) {
-            apply_project(state, index, inspection);
-        } else {
-            fill_entry(&mut state.timelines[index], inspection);
+    if let Some(entry) = state.timelines.iter_mut().find(|entry| entry.id == id) {
+        match inspection {
+            TimelineInspection::Valid { sequences } => {
+                entry.sequences = sequences;
+                entry.status = TimelineStatus::Valid {
+                    clip_count: entry.clip_count(),
+                };
+            }
+            TimelineInspection::Invalid { reason } => {
+                entry.status = TimelineStatus::Warning { reason };
+            }
         }
         state.auto.stale = true;
     }
 
     finish_import(state);
-}
-
-/// Ghi kết quả đọc một timeline vào mục của nó.
-fn fill_entry(entry: &mut TimelineEntry, inspection: TimelineInspection) {
-    match inspection {
-        TimelineInspection::Valid {
-            clips,
-            referenced,
-            notes,
-        } => {
-            entry.status = TimelineStatus::Valid {
-                clip_count: clips.len() as u32,
-            };
-            entry.clips = clips;
-            entry.referenced = referenced;
-            entry.notes = notes;
-        }
-        TimelineInspection::Invalid { reason } => {
-            entry.status = TimelineStatus::Warning { reason };
-        }
-        // Chỉ file dự án mới trả nhiều timeline, và `apply_project` tách chúng ra trước.
-        TimelineInspection::Project(_) => {
-            entry.status = TimelineStatus::Warning {
-                reason: "Không đọc được file".to_string(),
-            };
-        }
-    }
-}
-
-/// Đọc xong file dự án: mỗi timeline thành một mục, thay cho mục "Đang đọc…" và các mục đã nạp
-/// trước đó từ cùng file. `index` là vị trí mục "Đang đọc…".
-fn apply_project(state: &mut AppState, index: usize, inspection: TimelineInspection) {
-    let placeholder = state.timelines.remove(index);
-    let path = placeholder.path.clone();
-    let old = state.timelines.iter().position(|entry| entry.path == path);
-
-    match inspection {
-        TimelineInspection::Project(timelines) => {
-            state.timelines.retain(|entry| entry.path != path);
-            let at = old.unwrap_or(index).min(state.timelines.len());
-            for (offset, timeline) in timelines.into_iter().enumerate() {
-                let id = if offset == 0 {
-                    placeholder.id
-                } else {
-                    let id = state.next_timeline_id();
-                    state.import_batch.ids.push(id);
-                    id
-                };
-                let mut entry =
-                    TimelineEntry::new(id, path.clone(), TimelineStatus::Reading, Vec::new());
-                entry.file_name = timeline.name;
-                entry.from_project = true;
-                entry.unresolved = timeline.unresolved;
-                fill_entry(&mut entry, timeline.result);
-                state.timelines.insert(at + offset, entry);
-            }
-        }
-        // Lần nạp lại bị lỗi: giữ nội dung đã nạp trước đó, chỉ báo cho người dùng.
-        failure
-            if state
-                .timelines
-                .iter()
-                .any(|entry| entry.path == path && entry.from_project) =>
-        {
-            let reason = match failure {
-                TimelineInspection::Invalid { reason } => reason,
-                _ => "Không đọc được file".to_string(),
-            };
-            let text = format!(
-                "Không đọc lại được {}: {reason}. Giữ các timeline đã nạp trước đó.",
-                placeholder.file_name
-            );
-            state.status = StatusMessage::new(Tone::Warning, text.clone());
-            state.push_toast(Tone::Warning, text);
-        }
-        failure => {
-            // Mục báo lỗi của lần đọc trước (nếu có) được thay bằng kết quả mới.
-            state.timelines.retain(|entry| entry.path != path);
-            let at = old.unwrap_or(index).min(state.timelines.len());
-            let mut entry = placeholder;
-            fill_entry(&mut entry, failure);
-            state.timelines.insert(at, entry);
-        }
-    }
-}
-
-/// File dự án chứa nhiều timeline (`.drp`).
-fn is_project(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("drp"))
 }
 
 /// Đọc xong hết đợt nạp thì tổng kết một lần.
@@ -446,30 +355,29 @@ fn finish_import(state: &mut AppState) {
     if loaded.is_empty() {
         return;
     }
-    let added = loaded.len();
     let warnings = loaded
         .iter()
         .filter(|entry| matches!(entry.status, TimelineStatus::Warning { .. }))
         .count();
-    // File dự án nạp ra nhiều timeline thì đếm theo timeline cho đúng.
-    let unit = if loaded.iter().any(|entry| entry.from_project) {
-        "timeline"
-    } else {
-        "file"
-    };
-    let partial = loaded.iter().filter(|entry| entry.unresolved > 0).count();
-    state.status = summarize_import(added, batch.skipped, warnings, unit);
-    warn_partial_timelines(state, partial);
-}
-
-/// Timeline `.drp` có clip không đọc được: file bên trong clip đó không được tính là đang dùng.
-fn warn_partial_timelines(state: &mut AppState, partial: usize) {
-    if partial > 0 {
-        state.push_toast(
-            Tone::Warning,
-            format!("{partial} timeline có clip chưa đọc được nội dung: file bên trong có thể bị tính là chưa dùng"),
-        );
+    // Dự án nhiều timeline chỉ tính một cái: nói rõ cái nào.
+    let projects: Vec<String> = loaded
+        .iter()
+        .filter(|entry| entry.sequences.len() > 1)
+        .map(|entry| {
+            let chosen: Vec<&str> = entry.included().map(|s| s.name.as_str()).collect();
+            format!(
+                "“{}” có {} timeline, đang tính “{}”. Chọn thêm ở cột trái nếu cần.",
+                entry.file_name,
+                entry.sequences.len(),
+                chosen.join("”, “")
+            )
+        })
+        .collect();
+    let status = summarize_import(loaded.len(), batch.skipped, warnings);
+    for text in projects {
+        state.push_toast(Tone::Info, text);
     }
+    state.status = status;
 }
 
 // ---------------------------------------------------------------------------
@@ -926,12 +834,6 @@ fn warn_unreadable_timelines(state: &mut AppState) {
             format!("{unreadable} timeline không đọc được: clip của chúng có thể bị tính là chưa dùng"),
         );
     }
-    let partial = state
-        .timelines
-        .iter()
-        .filter(|entry| entry.unresolved > 0)
-        .count();
-    warn_partial_timelines(state, partial);
 }
 
 fn add_scan_folders(state: &mut AppState, paths: Vec<PathBuf>) {
@@ -1317,6 +1219,37 @@ fn remove_timeline(state: &mut AppState, id: TimelineId) {
     }
 }
 
+fn toggle_sequence(state: &mut AppState, id: TimelineId, index: usize) {
+    if state.move_run.is_running() {
+        state.status = StatusMessage::new(Tone::Warning, BUSY_MOVING);
+        return;
+    }
+    let Some(entry) = state.timelines.iter_mut().find(|entry| entry.id == id) else {
+        return;
+    };
+    let selected = entry.included().count();
+    let Some(sequence) = entry.sequences.get_mut(index) else {
+        return;
+    };
+    // Bỏ hết thì file không còn đóng góp gì mà vẫn hiện là hợp lệ: trang Dọn dẹp sẽ coi mọi
+    // footage là chưa dùng.
+    if sequence.included && selected == 1 {
+        state.status = StatusMessage::new(Tone::Warning, LAST_SEQUENCE);
+        return;
+    }
+    sequence.included = !sequence.included;
+    let text = if sequence.included {
+        format!("Đã tính thêm timeline “{}”", sequence.name)
+    } else {
+        format!("Đã bỏ timeline “{}”", sequence.name)
+    };
+    entry.status = TimelineStatus::Valid {
+        clip_count: entry.clip_count(),
+    };
+    timelines_changed(state);
+    state.status = StatusMessage::new(Tone::Info, text);
+}
+
 fn clear_timelines(state: &mut AppState) {
     let count = state.timelines.len();
     if count == 0 {
@@ -1335,9 +1268,7 @@ fn clear_timelines(state: &mut AppState) {
     state.status = StatusMessage::new(Tone::Info, format!("Đã xóa {count} timeline khỏi danh sách"));
 }
 
-/// `unit` là "file", hoặc "timeline" khi có file dự án (một file nhiều timeline). File bị bỏ qua
-/// thì luôn đếm theo file.
-fn summarize_import(added: usize, skipped: usize, warnings: usize, unit: &str) -> StatusMessage {
+fn summarize_import(added: usize, skipped: usize, warnings: usize) -> StatusMessage {
     if added == 0 {
         return StatusMessage::new(
             Tone::Warning,
@@ -1345,9 +1276,9 @@ fn summarize_import(added: usize, skipped: usize, warnings: usize, unit: &str) -
         );
     }
 
-    let mut text = format!("Đã nạp {added} {unit}");
+    let mut text = format!("Đã nạp {added} file");
     if warnings > 0 {
-        text.push_str(&format!(", {warnings} {unit} có cảnh báo"));
+        text.push_str(&format!(", {warnings} file có cảnh báo"));
     }
     if skipped > 0 {
         text.push_str(&format!(", bỏ qua {skipped} file trùng"));

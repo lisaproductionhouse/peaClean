@@ -1,7 +1,7 @@
 //! TRANG "DỌN DẸP CLIP" (Tính năng 2).
 //!
 //! Ba góc nhìn, chuyển bằng thanh tab ở đầu trang (giống trang Chuyển đổi LLC):
-//! - Thư mục (`folders`): thư mục footage cần rà soát (tự tìm từ XML, hoặc tự thêm), quét và xem
+//! - Thư mục (`folders`): thư mục footage cần rà soát (tự tìm từ timeline, hoặc tự thêm), quét và xem
 //!   tóm tắt kết quả. Hộp thoại chọn lại file thiếu nằm ở `relink`.
 //! - Clip thừa (`review`): danh sách xem trước để chọn lọc; chiếm toàn bộ chiều cao còn lại.
 //! - Kết quả (`result`): kết quả di chuyển vào thư mục `Trash`.
@@ -40,9 +40,9 @@ pub fn render(
     p: &Palette,
     cx: &mut Context<AppRoot>,
 ) -> impl IntoElement {
-    // Danh sách rà soát rộng hết cột nên hàng tab cũng rộng theo; các góc nhìn còn lại giới hạn
-    // 780 cho khớp phần nội dung bên dưới.
-    let wide = state.cleanup_view == CleanupView::Review && review::has_list(state);
+    // Chỉ khi thực sự có danh sách để rà soát mới bỏ tiêu đề trang (để dành chỗ cho danh sách);
+    // lúc chưa có dữ liệu thì tiêu đề vẫn hiện như các tab khác.
+    let hide_title = state.cleanup_view == CleanupView::Review && review::has_list(state);
 
     let header = v_flex()
         .flex_none()
@@ -50,10 +50,13 @@ pub fn render(
         .px(px(20.))
         .pt(px(12.))
         .gap(px(10.))
-        .when(!wide, |this| this.max_w(px(780.)))
-        .child(workspace::page_header(Page::Cleanup, p))
+        .when(!hide_title, |this| {
+            this.max_w(px(780.))
+                .child(workspace::page_header(Page::Cleanup, p))
+        })
         .child(tabs_row(state, p, cx));
 
+    let at_risk = cleanup::only_in_excluded(state);
     let body: AnyElement = match state.cleanup_view {
         CleanupView::Folders => workspace::scroll_body(folders::render(state, p, cx)),
         CleanupView::Review => review::render(state, inputs, p, cx),
@@ -66,8 +69,34 @@ pub fn render(
         .h_full()
         .bg(p.bg)
         .child(header)
+        .when(at_risk > 0, |this| this.child(excluded_banner(at_risk, p)))
         .child(body)
         .child(action_bar(state, p, cx))
+}
+
+/// Dự án `.drp` còn timeline chưa chọn: nhắc ở mọi góc nhìn khi có file chỉ nằm ở đó, vì chúng
+/// sẽ bị đề xuất chuyển đi.
+fn excluded_banner(files: usize, p: &Palette) -> impl IntoElement {
+    h_flex()
+        .flex_none()
+        .w_full()
+        .items_start()
+        .gap(px(8.))
+        .px(px(20.))
+        .py(px(8.))
+        .bg(p.warning_wash)
+        .child(icon(Glyph::Alert).size(px(14.)).text_color(p.warning))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(px(12.))
+                .text_color(p.warning)
+                .child(format!(
+                    "{files} file chỉ nằm ở timeline chưa chọn (cột trái): dọn dẹp sẽ coi là \
+                     chưa dùng."
+                )),
+        )
 }
 
 /// Hàng tab chuyển góc nhìn; tab "Clip thừa" kèm số clip tìm thấy sau khi quét xong.

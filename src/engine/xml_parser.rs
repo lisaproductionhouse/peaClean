@@ -23,6 +23,25 @@ pub struct ParseOutcome {
     pub time_remap_files: Vec<String>,
 }
 
+/// Hiệu ứng Time Remap của một clipitem.
+struct TimeRemap {
+    /// `(when, value)` của mọi keyframe trong graphdict, sắp theo `when`.
+    curve: Vec<(f64, f64)>,
+    /// `(when, value)` của hai điểm neo `speedkfin` và `speedkfout`.
+    anchors: Option<((f64, f64), (f64, f64))>,
+    reversed: bool,
+    /// Phần trăm.
+    speed: f64,
+}
+
+/// Ghi chú gom trong lúc duyệt các clip.
+#[derive(Default)]
+struct Notes {
+    warnings: Vec<String>,
+    rate_mismatch: Vec<String>,
+    time_remap: Vec<String>,
+}
+
 /// Một thẻ `<file>` khai báo trong tài liệu, dù nằm ở track video, track audio, timeline lồng
 /// hay clip đang tắt. Trang Dọn dẹp dùng danh sách này để không coi nhầm một file đang được
 /// dùng (ví dụ nhạc nền) là "chưa dùng". Không tham gia vào việc tạo đoạn cắt `.llc`.
@@ -216,49 +235,10 @@ fn resolve_file_info(
     }
 }
 
-/// Đổi tốc độ / phát ngược đọc được từ filter "Time Remap" của một clipitem.
-enum Retime {
-    /// Không đổi tốc độ: `<in>`/`<out>` là vị trí thật trên file nguồn.
-    None,
-    /// Có đường cong tốc độ: khoảng nguồn thật sự đã dùng (khung hình theo FPS clipitem).
-    Curve(f64, f64),
-    /// Phát ngược mà không kèm đường cong (Resolve bỏ `graphdict`): `speed` là tốc độ (1.0 = 100%).
-    Reversed { speed: f64 },
-}
-
-/// Một `<keyframe>` của đường cong tốc độ.
-struct SpeedPoint {
-    when: f64,
-    value: f64,
-    in_anchor: bool,
-    out_anchor: bool,
-}
-
-/// Giá trị đường cong tại `x` (nội suy thẳng giữa hai keyframe). `points` đã sắp theo `when`,
-/// không rỗng.
-fn curve_value(points: &[SpeedPoint], x: f64) -> f64 {
-    if x <= points[0].when {
-        return points[0].value;
-    }
-    for pair in points.windows(2) {
-        let (a, b) = (&pair[0], &pair[1]);
-        if x <= b.when {
-            if b.when <= a.when {
-                return b.value;
-            }
-            return a.value + (b.value - a.value) * (x - a.when) / (b.when - a.when);
-        }
-    }
-    points[points.len() - 1].value
-}
-
-fn read_flag_child(node: Node<'_, '_>, tag: &str) -> bool {
-    read_text_child(node, tag).is_some_and(|t| t.eq_ignore_ascii_case("true"))
-}
-
-/// Đọc hiệu ứng "Time Remap" (đổi tốc độ / slow-motion / tua nhanh / freeze frame / phát ngược)
-/// của một `<clipitem>`. `shown` là khoảng trên trục đường cong mà clip thật sự chạy qua khi nó
-/// nối chuyển cảnh (rộng hơn `<in>`..`<out>`); `None` nếu clip không nối chuyển cảnh.
+/// Tìm điểm neo tốc độ THẬT (khung hình nguồn) của một `<clipitem>` khi nó
+/// có hiệu ứng "Time Remap" (đổi tốc độ / slow-motion / tua nhanh / freeze
+/// frame) — trả về `Some((value_in, value_out))`, hoặc `None` nếu clip
+/// không có hiệu ứng này (hoặc bị tắt / dữ liệu không đầy đủ để đọc).
 ///
 /// ## LỖI NGHIÊM TRỌNG đã phát hiện — vì sao cần hàm riêng này
 ///
@@ -277,22 +257,26 @@ fn read_flag_child(node: Node<'_, '_>, tag: &str) -> bool {
 ///
 /// Vị trí THẬT trên file nguồn phải lấy từ `<graphdict>` (tham số bên trong
 /// `<filter><effect effectid="timeremap">`): mỗi `<keyframe>` có cặp
-/// `<when>`/`<value>`, trong đó 2 keyframe được đánh dấu
-/// `<speedkfin>TRUE</speedkfin>` và `<speedkfout>TRUE</speedkfout>` là hai
-/// điểm neo của đoạn giữa hai điểm cắt. `<value>` cùng ĐƠN VỊ khung hình với
-/// `<when>` — tức FPS của chính clipitem, KHÔNG PHẢI FPS gốc của file (đã
-/// kiểm chứng bằng cách đối chiếu `valuemax` của graphdict với tổng thời
-/// lượng thật của file trên nhiều clip có FPS file khác FPS dự án — chỉ khớp
-/// khi chia theo FPS clipitem). Công thức: `giây_thật = value / clip_fps`.
+/// `<when>`/`<value>`, trong đó CHỈ 2 keyframe được đánh dấu
+/// `<speedkfin>TRUE</speedkfin>` và `<speedkfout>TRUE</speedkfout>` mới là
+/// điểm neo thật (các keyframe khác chỉ mô tả HÌNH DẠNG đường cong tăng/giảm
+/// tốc ở giữa, hoặc là điểm ảo đánh dấu toàn bộ phạm vi clip trước khi cắt).
+/// `<value>` tại 2 điểm neo đó cùng ĐƠN VỊ khung hình với `<when>` — tức FPS
+/// của chính clipitem, KHÔNG PHẢI FPS gốc của file (đã kiểm chứng bằng cách
+/// đối chiếu `valuemax` của graphdict với tổng thời lượng thật của file trên
+/// nhiều clip có FPS file khác FPS dự án — chỉ khớp khi chia theo FPS
+/// clipitem). Công thức: `giây_thật = value / clip_fps`.
 ///
-/// Khoảng nguồn đã dùng là giá trị nhỏ nhất và lớn nhất của đường cong trên
-/// đoạn clip chạy qua: hai điểm neo, các keyframe nằm giữa (đường cong có thể
-/// tua tới rồi lùi) và, khi nối chuyển cảnh, hai đầu `shown`.
+/// Hàm này KHÔNG quan tâm hình dạng đường cong ở giữa (tốc độ đều hay
+/// tăng/giảm dần) — chỉ cần đúng 2 điểm neo `speedkfin`/`speedkfout` là đủ
+/// để biết khoảng nguồn đã dùng, áp dụng được cho cả clip "constant speed"
+/// lẫn "variable speed" (speed ramp).
 ///
-/// Trả về `Retime::None` khi: không có filter Time Remap, filter bị tắt
-/// (`<enabled>FALSE</enabled>`), hoặc không đọc đủ hai điểm neo — khi đó
-/// `extract_clip` dùng `<in>`/`<out>` gốc thay vì đoán.
-fn find_timeremap(clip_node: Node<'_, '_>, shown: Option<(f64, f64)>) -> Retime {
+/// Trả về `None` khi không có filter Time Remap nào đang bật. Thiếu điểm neo
+/// thì `anchors` là `None`: clip phát ngược được lật lại theo thời lượng file
+/// (Resolve không ghi graphdict cho clip phát ngược 100%), còn lại quay về
+/// dùng `<in>`/`<out>` gốc (phương án an toàn khi gặp cấu trúc bất thường).
+fn find_timeremap(clip_node: Node<'_, '_>) -> Option<TimeRemap> {
     for filter_node in clip_node.children().filter(|c| c.has_tag_name("filter")) {
         // Filter bị tắt => hiệu ứng Time Remap không áp dụng cho clip này.
         let filter_enabled = read_text_child(filter_node, "enabled")
@@ -313,108 +297,92 @@ fn find_timeremap(clip_node: Node<'_, '_>, shown: Option<(f64, f64)>) -> Retime 
             continue;
         }
 
-        let mut graphdict_node = None;
-        let mut reverse = false;
-        let mut speed = 100.0;
-        for param in effect_node.children().filter(|c| c.has_tag_name("parameter")) {
-            let param_id = read_text_child(param, "parameterid").unwrap_or_default();
-            if param_id.eq_ignore_ascii_case("graphdict") {
-                graphdict_node = Some(param);
-            } else if param_id.eq_ignore_ascii_case("reverse") {
-                reverse = read_flag_child(param, "value");
-            } else if param_id.eq_ignore_ascii_case("speed") {
-                speed = read_f64_child(param, "value").unwrap_or(100.0);
-            }
-        }
-        let Some(graphdict_node) = graphdict_node else {
-            if !reverse {
-                return Retime::None;
-            }
-            let speed = speed.abs() / 100.0;
-            return Retime::Reversed {
-                speed: if speed > 0.0 { speed } else { 1.0 },
-            };
-        };
-
-        let mut points: Vec<SpeedPoint> = graphdict_node
-            .children()
-            .filter(|c| c.has_tag_name("keyframe"))
-            .filter_map(|kf| {
-                Some(SpeedPoint {
-                    when: read_f64_child(kf, "when")?,
-                    value: read_f64_child(kf, "value")?,
-                    in_anchor: read_flag_child(kf, "speedkfin"),
-                    out_anchor: read_flag_child(kf, "speedkfout"),
-                })
+        let parameter = |wanted: &str| {
+            effect_node.children().find(|param| {
+                param.has_tag_name("parameter")
+                    && read_text_child(*param, "parameterid")
+                        .is_some_and(|id| id.eq_ignore_ascii_case(wanted))
             })
-            .collect();
-        points.sort_by(|a, b| a.when.total_cmp(&b.when));
-        let (Some(first), Some(last)) = (
-            points.iter().find(|p| p.in_anchor),
-            points.iter().find(|p| p.out_anchor),
-        ) else {
-            return Retime::None;
+        };
+        let value = |wanted: &str| parameter(wanted).and_then(|p| read_text_child(p, "value"));
+
+        let mut remap = TimeRemap {
+            curve: Vec::new(),
+            anchors: None,
+            reversed: value("reverse").is_some_and(|v| v.trim().eq_ignore_ascii_case("true")),
+            speed: value("speed")
+                .and_then(|v| v.trim().parse().ok())
+                .unwrap_or(100.0),
         };
 
-        let mut from = first.when.min(last.when);
-        let mut to = first.when.max(last.when);
-        let mut low = first.value.min(last.value);
-        let mut high = first.value.max(last.value);
-        if let Some((shown_from, shown_to)) = shown {
-            from = from.min(shown_from);
-            to = to.max(shown_to);
-            for value in [curve_value(&points, from), curve_value(&points, to)] {
-                low = low.min(value);
-                high = high.max(value);
+        // "graphdict": danh sách <keyframe> mô tả đường cong.
+        if let Some(graphdict) = parameter("graphdict") {
+            let (mut anchor_in, mut anchor_out) = (None, None);
+            for kf in graphdict.children().filter(|c| c.has_tag_name("keyframe")) {
+                let flagged = |tag: &str| {
+                    read_text_child(kf, tag).is_some_and(|t| t.eq_ignore_ascii_case("true"))
+                };
+                let (Some(when), Some(value)) =
+                    (read_f64_child(kf, "when"), read_f64_child(kf, "value"))
+                else {
+                    continue;
+                };
+                remap.curve.push((when, value));
+                if flagged("speedkfin") {
+                    anchor_in = Some((when, value));
+                }
+                if flagged("speedkfout") {
+                    anchor_out = Some((when, value));
+                }
             }
+            remap.curve.sort_by(|a, b| a.0.total_cmp(&b.0));
+            remap.anchors = anchor_in.zip(anchor_out);
         }
-        for point in points.iter().filter(|p| p.when > from && p.when < to) {
-            low = low.min(point.value);
-            high = high.max(point.value);
-        }
-        return Retime::Curve(low, high);
+
+        return Some(remap);
     }
-    Retime::None
+    None
 }
 
-/// Độ dài (khung hình timeline) mà một clipitem thật sự hiện trên timeline khi nó nối chuyển cảnh.
-///
-/// Phía nối chuyển cảnh, Resolve ghi `<start>`/`<end>` = -1 còn `<out>` chỉ tính tới điểm cắt, nên
-/// đoạn dùng bị hụt đúng bằng phần nằm trong chuyển cảnh. Mép thật là mép ngoài của
-/// `<transitionitem>` kề bên; `<in>` thì Resolve đã ghi theo đúng mép ngoài đó (đã đối chiếu với
-/// file `.drp` của cùng timeline). Trả về `None` nếu clip không nối chuyển cảnh hoặc thiếu dữ liệu.
-fn transition_span(items: &[Node<'_, '_>], index: usize) -> Option<f64> {
-    let clip = items[index];
-    let start = read_f64_child(clip, "start")?;
-    let end = read_f64_child(clip, "end")?;
+/// Nội suy thẳng từng đoạn trên đường cong `(when, value)`; ngoài hai đầu thì giữ giá trị đầu mút.
+fn value_at(curve: &[(f64, f64)], when: f64) -> Option<f64> {
+    let (first, last) = (curve.first()?, curve.last()?);
+    if when <= first.0 {
+        return Some(first.1);
+    }
+    for pair in curve.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        if when <= b.0 && b.0 > a.0 {
+            return Some(a.1 + (b.1 - a.1) * (when - a.0) / (b.0 - a.0));
+        }
+    }
+    Some(last.1)
+}
+
+/// Số khung (của sequence) mà clip hiện trên màn hình khi nó nối với transition. Phía có
+/// transition thì `<start>`/`<end>` là -1 và mốc thật nằm ở `<transitionitem>` kề bên. Resolve ghi
+/// `<in>` tính từ đầu transition nhưng `<out> - <in>` chỉ bằng độ dài giữa hai điểm cắt, nên dùng
+/// thẳng `<out>` sẽ cắt hụt đuôi. `None` nếu clip không dính transition.
+fn transition_span(
+    clip_node: Node<'_, '_>,
+    before: Option<Node<'_, '_>>,
+    after: Option<Node<'_, '_>>,
+) -> Option<f64> {
+    let start = read_f64_child(clip_node, "start")?;
+    let end = read_f64_child(clip_node, "end")?;
     if start >= 0.0 && end >= 0.0 {
         return None;
     }
-    let edge = |neighbour: Option<&Node<'_, '_>>, tag: &str| {
-        neighbour
-            .filter(|node| node.has_tag_name("transitionitem"))
-            .and_then(|node| read_f64_child(*node, tag))
+    let edge = |own: f64, neighbour: Option<Node<'_, '_>>, tag: &str| {
+        if own >= 0.0 {
+            return Some(own);
+        }
+        let transition = neighbour.filter(|node| node.has_tag_name("transitionitem"))?;
+        read_f64_child(transition, tag)
     };
-    let start = if start < 0.0 {
-        edge(index.checked_sub(1).and_then(|i| items.get(i)), "start")?
-    } else {
-        start
-    };
-    let end = if end < 0.0 {
-        edge(items.get(index + 1), "end")?
-    } else {
-        end
-    };
-    (end > start).then_some(end - start)
-}
-
-/// Tên các file cần ghi chú sau khi đọc xong.
-#[derive(Default)]
-struct Noted {
-    rate_mismatch: Vec<String>,
-    time_remap: Vec<String>,
-    /// Clip phát ngược mà đoạn cắt tính ra cần người dùng kiểm tra lại.
-    check_reverse: Vec<String>,
+    let from = edge(start, before, "start")?;
+    let to = edge(end, after, "end")?;
+    (to > from).then_some(to - from)
 }
 
 /// Trích xuất một `ClipInterval` từ một thẻ `<clipitem>`, áp dụng padding.
@@ -438,12 +406,17 @@ struct Noted {
 /// dùng để phát hiện & thông báo cho người dùng biết khi có chênh lệch,
 /// không tham gia vào phép tính.
 ///
-/// ## NGOẠI LỆ: Time Remap, phát ngược và chuyển cảnh
+/// ## NGOẠI LỆ: clip có hiệu ứng Time Remap
 ///
 /// Quy tắc trên chỉ đúng khi clip KHÔNG bị đổi tốc độ. Nếu clip có filter
 /// Time Remap, `<in>`/`<out>` không còn là vị trí thật trên file nguồn nữa —
-/// xem `find_timeremap`. Clip nối chuyển cảnh thì hiện lâu hơn `out - in`
-/// (`span_frames`, xem `transition_span`).
+/// xem giải thích đầy đủ tại `find_timeremap`, hàm được gọi bên dưới để lấy
+/// đúng điểm neo trước khi chia cho `clip_fps`.
+///
+/// ## Clip nối với transition
+///
+/// `visible` là số khung (của sequence) mà clip thật sự hiện trên màn hình khi
+/// có transition (xem `transition_span`); đoạn dùng được kéo dài cho đủ.
 ///
 /// Trả về `Ok(None)` khi clip cần được bỏ qua một cách "im lặng" (không phải
 /// lỗi — ví dụ generator/slug/adjustment layer, hoặc tên nằm trong danh sách
@@ -451,12 +424,12 @@ struct Noted {
 /// thiết (sẽ được ghi nhận thành cảnh báo, không làm dừng toàn bộ tiến trình).
 fn extract_clip(
     clip_node: Node<'_, '_>,
-    span_frames: Option<f64>,
     file_info_map: &HashMap<String, FileInfo>,
     pad_in: f64,
     pad_out: f64,
     sequence_fps: f64,
-    noted: &mut Noted,
+    visible: Option<f64>,
+    notes: &mut Notes,
 ) -> Result<Option<ClipInterval>, String> {
     let clip_label = read_text_child(clip_node, "name").unwrap_or_else(|| "(không tên)".to_string());
 
@@ -492,7 +465,7 @@ fn extract_clip(
 
     // Chỉ để THÔNG BÁO cho người dùng biết — không ảnh hưởng phép tính.
     if info.native_fps > 0.0 && (info.native_fps - clip_fps).abs() > 0.01 {
-        noted.rate_mismatch.push(effective_name.clone());
+        notes.rate_mismatch.push(effective_name.clone());
     }
 
     let in_frames = read_f64_child(clip_node, "in");
@@ -512,56 +485,84 @@ fn extract_clip(
         ));
     }
 
-    // Nối chuyển cảnh thì clip hiện trên timeline lâu hơn `out - in` (xem `transition_span`).
-    let cut_frames = out_frames - in_frames;
-    let shown_frames = span_frames
-        .map(|span| span * clip_fps / sequence_fps)
-        .filter(|&shown| shown > cut_frames);
-    let axis_end = in_frames + shown_frames.unwrap_or(cut_frames);
+    // `<out>` phải đủ cho cả phần hiện trong transition.
+    let shown_out = visible.map_or(out_frames, |frames| {
+        out_frames.max(in_frames + frames * clip_fps / sequence_fps)
+    });
 
     // seconds = frames / fps (fps của clipitem, xem giải thích ở trên).
-    // NGOẠI LỆ: clip có Time Remap -> lấy khoảng nguồn từ đường cong tốc độ (xem `find_timeremap`);
-    // clip phát ngược không có đường cong -> tính từ cuối file trở lại.
-    let (raw_start, raw_end) = match find_timeremap(clip_node, shown_frames.map(|_| (in_frames, axis_end))) {
-        Retime::Curve(low, high) => {
-            noted.time_remap.push(effective_name.clone());
-            let start = low / clip_fps;
-            let mut end = high / clip_fps;
-            // "Freeze frame" (giữ đứng 1 khung hình, speed=0%): 2 điểm neo
-            // trùng giá trị -> khoảng rộng bằng 0. Nới thêm đúng 1 khung
-            // hình GỐC (ưu tiên FPS thật của file, vì đây là ranh giới khung
-            // hình thật trên file) để LosslessCut có một đoạn cắt hợp lệ
-            // (khác rỗng) chứa đúng khung hình đó, thay vì bị loại bỏ.
-            if end <= start {
-                let frame_quantum = if info.native_fps > 0.0 {
-                    1.0 / info.native_fps
-                } else {
-                    1.0 / clip_fps
-                };
-                end = start + frame_quantum;
+    // NGOẠI LỆ: clip có Time Remap -> dùng điểm neo tốc độ thật thay vì
+    // <in>/<out> gốc (xem `find_timeremap`).
+    let (raw_start, mut raw_end) = match find_timeremap(clip_node) {
+        Some(TimeRemap {
+            anchors: Some((anchor_in, anchor_out)),
+            curve,
+            ..
+        }) => {
+            notes.time_remap.push(effective_name.clone());
+            let mut values = vec![anchor_in.1, anchor_out.1];
+            if visible.is_some() {
+                // Đi theo đường cong ra hết phần hiện trong transition.
+                let (from, to) = (in_frames.min(anchor_in.0), shown_out.max(anchor_out.0));
+                values.extend(value_at(&curve, from));
+                values.extend(value_at(&curve, to));
+                values.extend(
+                    curve
+                        .iter()
+                        .filter(|(when, _)| from < *when && *when < to)
+                        .map(|(_, value)| *value),
+                );
             }
-            (start, end)
+            let low = values.iter().copied().fold(f64::INFINITY, f64::min);
+            let high = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            (low / clip_fps, high / clip_fps)
         }
-        Retime::Reversed { speed } => {
-            noted.time_remap.push(effective_name.clone());
-            match info.duration_seconds {
-                // Khung thứ n trên trục phát ngược là khung thứ (tổng - 1 - n) của file.
-                Some(total) => {
-                    if (speed - 1.0).abs() > 0.02 {
-                        noted.check_reverse.push(effective_name.clone());
-                    }
-                    let start = total - (axis_end * speed + 1.0) / clip_fps;
-                    let end = total - in_frames * speed / clip_fps;
-                    (start.max(0.0), end)
-                }
-                None => {
-                    noted.check_reverse.push(effective_name.clone());
-                    (in_frames / clip_fps, axis_end / clip_fps)
-                }
+        // Phát ngược không kèm graphdict: `<in>`/`<out>` tính trên file đã lật, nên khung `x`
+        // ứng với khung `tổng - 1 - x` của file gốc.
+        Some(TimeRemap {
+            reversed: true,
+            speed,
+            ..
+        }) => match info.duration_seconds {
+            Some(total) if (speed.abs() - 100.0).abs() < 0.5 => {
+                notes.time_remap.push(effective_name.clone());
+                let frames = total * clip_fps;
+                (
+                    (frames - 1.0 - shown_out).max(0.0) / clip_fps,
+                    (frames - in_frames) / clip_fps,
+                )
             }
-        }
-        Retime::None => (in_frames / clip_fps, axis_end / clip_fps),
+            Some(total) => {
+                notes.warnings.push(format!(
+                    "Không tính được đoạn dùng của clip phát ngược '{effective_name}': lấy cả file"
+                ));
+                (0.0, total)
+            }
+            None => {
+                return Err(format!(
+                    "Không tính được đoạn dùng của clip phát ngược '{effective_name}'."
+                ));
+            }
+        },
+        _ => (in_frames / clip_fps, shown_out / clip_fps),
     };
+
+    // Phần kéo thêm cho transition không vượt quá cuối file.
+    if let (Some(_), Some(total)) = (visible, info.duration_seconds) {
+        raw_end = raw_end.min(total.max(out_frames / clip_fps));
+    }
+    // "Freeze frame" (giữ đứng 1 khung hình, speed=0%): 2 điểm neo trùng giá trị
+    // -> khoảng rộng bằng 0. Nới thêm đúng 1 khung hình GỐC (ưu tiên FPS thật
+    // của file, vì đây là ranh giới khung hình thật trên file) để LosslessCut
+    // có một đoạn cắt hợp lệ (khác rỗng) chứa đúng khung hình đó.
+    if raw_end <= raw_start {
+        let frame_quantum = if info.native_fps > 0.0 {
+            1.0 / info.native_fps
+        } else {
+            1.0 / clip_fps
+        };
+        raw_end = raw_start + frame_quantum;
+    }
 
     // Áp dụng padding (Extension In/Out), giới hạn start tối thiểu là 0.0.
     let start = (raw_start - pad_in).max(0.0);
@@ -656,56 +657,51 @@ pub fn parse_timeline_str(raw_text: &str, pad_in: f64, pad_out: f64) -> Result<P
     }
 
     let mut clips = Vec::new();
-    let mut warnings = Vec::new();
-    let mut noted = Noted::default();
+    let mut notes = Notes::default();
 
     for (track_idx, track) in tracks.iter().enumerate() {
-        let items: Vec<_> = track
-            .children()
-            .filter(|c| c.has_tag_name("clipitem") || c.has_tag_name("transitionitem"))
-            .collect();
-        for (index, &clip_node) in items.iter().enumerate() {
+        let items: Vec<Node<'_, '_>> = track.children().filter(Node::is_element).collect();
+        for (position, &clip_node) in items.iter().enumerate() {
             if !clip_node.has_tag_name("clipitem") {
                 continue;
             }
+            let before = position.checked_sub(1).map(|index| items[index]);
+            let after = items.get(position + 1).copied();
             match extract_clip(
                 clip_node,
-                transition_span(&items, index),
                 &file_info_map,
                 pad_in,
                 pad_out,
                 sequence_fps,
-                &mut noted,
+                transition_span(clip_node, before, after),
+                &mut notes,
             ) {
                 Ok(Some(clip)) => clips.push(clip),
                 Ok(None) => {}
-                Err(e) => warnings.push(format!("[Track {}] {}", track_idx + 1, e)),
+                Err(e) => notes
+                    .warnings
+                    .push(format!("[Track {}] {}", track_idx + 1, e)),
             }
         }
     }
 
-    for names in [
-        &mut noted.rate_mismatch,
-        &mut noted.time_remap,
-        &mut noted.check_reverse,
-    ] {
-        names.sort();
-        names.dedup();
-    }
-    if !noted.check_reverse.is_empty() {
-        warnings.push(format!(
-            "Clip phát ngược, hãy kiểm tra lại đoạn cắt: {}",
-            noted.check_reverse.join(", ")
-        ));
-    }
+    let Notes {
+        warnings,
+        rate_mismatch: mut rate_mismatch_names,
+        time_remap: mut time_remap_names,
+    } = notes;
+    rate_mismatch_names.sort();
+    rate_mismatch_names.dedup();
+    time_remap_names.sort();
+    time_remap_names.dedup();
 
     Ok(ParseOutcome {
         clips,
         warnings,
         track_count: tracks.len(),
         referenced_files: collect_referenced_files(&doc),
-        rate_mismatch_files: noted.rate_mismatch,
-        time_remap_files: noted.time_remap,
+        rate_mismatch_files: rate_mismatch_names,
+        time_remap_files: time_remap_names,
     })
 }
 
@@ -1184,142 +1180,6 @@ mod tests {
         assert_eq!(outcome.time_remap_files, vec!["Clip.MP4".to_string()]);
     }
 
-    // ---------------------------------------------------------------
-    // Chuyển cảnh và phát ngược (số liệu lấy từ timeline thật, đã đối
-    // chiếu với file .drp của cùng timeline).
-    // ---------------------------------------------------------------
-
-    /// Một track video 25fps; `items` là các `<clipitem>`/`<transitionitem>` theo thứ tự.
-    fn track_xml(items: &str) -> String {
-        format!(
-            r#"<?xml version="1.0" encoding="UTF-8"?>
-<xmeml version="5">
-    <sequence>
-        <rate><timebase>25</timebase><ntsc>FALSE</ntsc></rate>
-        <media><video><track>{items}</track></video></media>
-    </sequence>
-</xmeml>"#
-        )
-    }
-
-    fn clip_item(name: &str, start: i64, end: i64, inn: i64, out: i64, extra: &str) -> String {
-        format!(
-            r#"<clipitem id="{name}">
-                <name>{name}</name><rate><timebase>25</timebase><ntsc>FALSE</ntsc></rate>
-                <start>{start}</start><end>{end}</end><in>{inn}</in><out>{out}</out>
-                <file id="{name} f">
-                    <name>{name}</name><duration>3000</duration>
-                    <rate><timebase>25</timebase><ntsc>FALSE</ntsc></rate>
-                    <pathurl>file://localhost/{name}</pathurl>
-                </file>
-                {extra}
-            </clipitem>"#
-        )
-    }
-
-    fn transition(start: i64, end: i64, alignment: &str) -> String {
-        format!(
-            "<transitionitem><start>{start}</start><end>{end}</end>\
-             <alignment>{alignment}</alignment></transitionitem>"
-        )
-    }
-
-    fn range_of(outcome: &ParseOutcome, name: &str) -> (f64, f64) {
-        let clip = outcome.clips.iter().find(|c| c.file_name == name).unwrap();
-        (clip.start, clip.end)
-    }
-
-    fn close(actual: (f64, f64), expected: (f64, f64)) -> bool {
-        (actual.0 - expected.0).abs() < 0.001 && (actual.1 - expected.1).abs() < 0.001
-    }
-
-    #[test]
-    fn keeps_the_part_of_a_clip_that_plays_inside_a_transition() {
-        let xml = track_xml(&[
-            clip_item("A.mp4", 0, -1, 0, 57, ""),
-            transition(44, 69, "center"),
-            clip_item("B.mp4", -1, -1, 347, 566, ""),
-            transition(252, 299, "center"),
-            clip_item("C.mp4", -1, 380, 35, 139, ""),
-        ]
-        .concat());
-        let outcome = parse_timeline_str(&xml, 0.0, 0.0).unwrap();
-        // Mép thật của A là cuối chuyển cảnh (69), không phải điểm cắt (57).
-        assert!(close(range_of(&outcome, "A.mp4"), (0.0, 69.0 / 25.0)));
-        assert!(close(range_of(&outcome, "B.mp4"), (347.0 / 25.0, (347.0 + 255.0) / 25.0)));
-        assert!(close(range_of(&outcome, "C.mp4"), (35.0 / 25.0, (35.0 + 128.0) / 25.0)));
-    }
-
-    #[test]
-    fn a_fade_to_black_is_already_included_in_out() {
-        let xml = track_xml(&[
-            clip_item("A.mp4", 4684, -1, 150, 243, ""),
-            transition(4752, 4777, "end-black"),
-        ]
-        .concat());
-        let outcome = parse_timeline_str(&xml, 0.0, 0.0).unwrap();
-        assert!(close(range_of(&outcome, "A.mp4"), (150.0 / 25.0, 243.0 / 25.0)));
-    }
-
-    #[test]
-    fn a_retimed_clip_next_to_transitions_follows_its_speed_curve_further() {
-        let curve: String = [
-            keyframe(0, "0", Some("speedkfstart")),
-            keyframe(359, "1406.4", Some("speedkfin")),
-            keyframe(395, "1549.8", None),
-            keyframe(578, "2546.16", Some("speedkfout")),
-            keyframe(803, "2772", Some("speedkfend")),
-        ]
-        .concat();
-        let filter = format!(
-            "<filter><enabled>TRUE</enabled><effect><name>Time Remap</name>\
-             <effectid>timeremap</effectid><parameter><parameterid>graphdict</parameterid>\
-             {curve}</parameter></effect></filter>"
-        );
-        let xml = track_xml(&[
-            transition(44, 69, "center"),
-            clip_item("B.mp4", -1, -1, 347, 566, &filter),
-            transition(252, 299, "center"),
-        ]
-        .concat());
-        let outcome = parse_timeline_str(&xml, 0.0, 0.0).unwrap();
-        // Đường cong tại 347 và 347 + 255 = 602, không phải tại hai điểm neo 359 và 578.
-        let start = 347.0 * 1406.4 / 359.0 / 25.0;
-        let end = (2546.16 + 24.0 * (2772.0 - 2546.16) / 225.0) / 25.0;
-        assert!(close(range_of(&outcome, "B.mp4"), (start, end)));
-    }
-
-    fn reverse_filter(speed: &str) -> String {
-        format!(
-            "<filter><enabled>TRUE</enabled><effect><name>Time Remap</name>\
-             <effectid>timeremap</effectid>\
-             <parameter><parameterid>speed</parameterid><value>{speed}</value></parameter>\
-             <parameter><parameterid>reverse</parameterid><value>TRUE</value></parameter>\
-             </effect></filter>"
-        )
-    }
-
-    #[test]
-    fn a_reversed_clip_is_measured_from_the_end_of_its_file() {
-        // C6981: file 26,88 s (50fps), in=202 out=246 trên timeline 25fps.
-        let xml = track_xml(&clip_item("R.mp4", 1151, 1195, 202, 246, &reverse_filter("100.01")))
-            .replace("<duration>3000</duration>", "<duration>672</duration>");
-        let outcome = parse_timeline_str(&xml, 0.0, 0.0).unwrap();
-        let (start, end) = range_of(&outcome, "R.mp4");
-        assert!((start - 17.0).abs() < 0.01, "start {start}");
-        assert!((end - 18.8).abs() < 0.01, "end {end}");
-        assert!(outcome.warnings.is_empty());
-    }
-
-    #[test]
-    fn a_reversed_clip_without_a_file_duration_asks_to_be_checked() {
-        let xml = track_xml(&clip_item("R.mp4", 0, 44, 202, 246, &reverse_filter("100")))
-            .replace("<duration>3000</duration>", "");
-        let outcome = parse_timeline_str(&xml, 0.0, 0.0).unwrap();
-        assert!(close(range_of(&outcome, "R.mp4"), (202.0 / 25.0, 246.0 / 25.0)));
-        assert_eq!(outcome.warnings.len(), 1);
-    }
-
     #[test]
     fn does_not_apply_padding_twice_on_top_of_timeremap_anchor() {
         // Padding (Extension In/Out) van phai ap dung BINH THUONG len ket
@@ -1334,5 +1194,97 @@ mod tests {
         let clip = &outcome.clips[0];
         assert!((clip.start - (8.38 - 0.5)).abs() < 1e-9);
         assert!((clip.end - (9.61 + 0.3)).abs() < 1e-9);
+    }
+
+    // ---------------------------------------------------------------
+    // Transition và clip phát ngược.
+    // ---------------------------------------------------------------
+
+    /// Một track video 25 fps; mọi clip dùng file dài 40 s (1000 khung).
+    fn track_xml(items: &str) -> String {
+        format!(
+            "<xmeml version=\"5\"><sequence><rate><timebase>25</timebase></rate><media><video>\
+             <track>{items}</track></video></media></sequence></xmeml>"
+        )
+    }
+
+    fn clip(start: i64, end: i64, in_frames: i64, out_frames: i64, filters: &str) -> String {
+        format!(
+            "<clipitem><rate><timebase>25</timebase></rate><start>{start}</start><end>{end}</end>\
+             <in>{in_frames}</in><out>{out_frames}</out><file id=\"f\"><name>Clip.MP4</name>\
+             <duration>1000</duration><rate><timebase>25</timebase></rate>\
+             <pathurl>file://localhost/Clip.MP4</pathurl></file>{filters}</clipitem>"
+        )
+    }
+
+    fn transition(start: i64, end: i64) -> String {
+        format!("<transitionitem><start>{start}</start><end>{end}</end></transitionitem>")
+    }
+
+    fn remap(reverse: &str, speed: u32, graphdict: &str) -> String {
+        let parameter = |id: &str, value: String| {
+            format!("<parameter><parameterid>{id}</parameterid><value>{value}</value></parameter>")
+        };
+        let graphdict = if graphdict.is_empty() {
+            String::new()
+        } else {
+            format!("<parameter><parameterid>graphdict</parameterid>{graphdict}</parameter>")
+        };
+        format!(
+            "<filter><effect><effectid>timeremap</effectid>{}{}{graphdict}</effect></filter>",
+            parameter("speed", speed.to_string()),
+            parameter("reverse", reverse.to_string()),
+        )
+    }
+
+    fn ranges(items: &[String]) -> (Vec<(f64, f64)>, Vec<String>) {
+        let outcome = parse_timeline_str(&track_xml(&items.concat()), 0.0, 0.0).unwrap();
+        let ranges = outcome.clips.iter().map(|c| (c.start, c.end)).collect();
+        (ranges, outcome.warnings)
+    }
+
+    #[test]
+    fn clips_next_to_transitions_keep_every_frame_shown() {
+        // Điểm cắt ở 100 và 200; clip hiện từ khung 90 tới 210 (120 khung).
+        // Resolve ghi `<out>` = `<in>` + 100; FCP ghi đủ `<in>` + 120. Cả hai ra cùng kết quả.
+        for out_frames in [340, 360] {
+            let (found, _) = ranges(&[
+                transition(90, 110),
+                clip(-1, -1, 240, out_frames, ""),
+                transition(190, 210),
+            ]);
+            assert_eq!(found, [(9.6, 14.4)], "<out> = {out_frames}");
+        }
+        // Chỉ transition ở đuôi, clip cuối file: không vượt quá 40 s.
+        let (found, _) = ranges(&[clip(0, -1, 920, 990, ""), transition(60, 90)]);
+        assert_eq!(found, [(36.8, 40.0)]);
+    }
+
+    #[test]
+    fn reversed_clips_are_flipped_back_to_source_time() {
+        // File 1000 khung; khung x của bản lật là khung 999 - x của file gốc.
+        let (found, warnings) = ranges(&[clip(0, 50, 100, 150, &remap("TRUE", 100, ""))]);
+        assert_eq!(found, [(849.0 / 25.0, 36.0)]);
+        assert!(warnings.is_empty());
+
+        // Tốc độ khác 100% mà không có graphdict: không đoán, lấy cả file.
+        let (found, warnings) = ranges(&[clip(0, 50, 100, 150, &remap("TRUE", 200, ""))]);
+        assert_eq!(found, [(0.0, 40.0)]);
+        assert_eq!(warnings.len(), 1);
+    }
+
+    #[test]
+    fn retimed_clips_follow_the_curve_into_their_transitions() {
+        // 200% tốc độ; thân clip là 50..100 trên đường cong, transition đầu thêm 12 khung.
+        let graphdict = [
+            keyframe(0, "0", None),
+            keyframe(50, "100", Some("speedkfin")),
+            keyframe(100, "200", Some("speedkfout")),
+            keyframe(500, "1000", None),
+        ]
+        .concat();
+        let filter = remap("FALSE", 200, &graphdict);
+        let (found, _) = ranges(&[transition(88, 112), clip(-1, 150, 38, 88, &filter)]);
+        assert_eq!(found, [(3.04, 8.0)]);
     }
 }

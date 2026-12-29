@@ -1,73 +1,139 @@
-//! Giải mã các khối dữ liệu mà Resolve ghi dạng hex trong XML: QVariantMap của Qt, protobuf,
-//! nén zstd/zlib. Dữ liệu không đúng dạng thì trả `None`, không panic.
+//! Giải mã các dạng dữ liệu mà Resolve nhét vào XML của `.drp` (dịch ngược, không có tài liệu):
+//!
+//! - chuỗi hex; số thực little-endian ghi dạng hex (`FrameRate`, phần lẻ của `In`);
+//! - `QVariantMap` theo định dạng `QDataStream` của Qt (big-endian, chuỗi UTF-16);
+//! - protobuf, có thể nén zstd: byte đầu `0x81` là nén, `0x80` là để nguyên.
+//!
+//! Mọi hàm trả `None` khi gặp thứ không hiểu được, để nơi gọi chọn cách xử lý an toàn.
 
 use std::collections::HashMap;
-use std::io::Read;
+use std::io::Read as _;
 
-/// Chặn khối nén "bung" quá lớn.
-const MAX_UNPACKED: u64 = 64 * 1024 * 1024;
-/// Độ sâu tối đa của map/list lồng nhau.
-const MAX_DEPTH: usize = 16;
+/// Giới hạn sau giải nén của một blob, phòng file hỏng làm phình bộ nhớ.
+const MAX_UNPACKED: u64 = 16 * 1024 * 1024;
+/// Độ sâu tối đa của map lồng nhau.
+const MAX_DEPTH: u8 = 8;
 
 pub fn hex(text: &str) -> Option<Vec<u8>> {
-    let text = text.trim().as_bytes();
-    if text.len() & 1 == 1 {
+    let (pairs, rest) = text.trim().as_bytes().as_chunks::<2>();
+    if !rest.is_empty() {
         return None;
     }
-    let digit = |c: u8| (c as char).to_digit(16);
-    text.chunks_exact(2)
-        .map(|pair| Some((digit(pair[0])? * 16 + digit(pair[1])?) as u8))
+    let digit = |byte: u8| (byte as char).to_digit(16);
+    pairs
+        .iter()
+        .map(|&[high, low]| Some((digit(high)? * 16 + digit(low)?) as u8))
         .collect()
 }
 
-/// Số thực 64-bit little-endian ở 8 byte đầu (`FrameRate`, phần lẻ của số khung hình...).
-pub fn f64_le(bytes: &[u8]) -> Option<f64> {
-    Some(f64::from_le_bytes(bytes.get(..8)?.try_into().ok()?))
+/// Số thực đầu tiên (8 byte little-endian) của một khối byte.
+pub fn le_f64(bytes: &[u8]) -> Option<f64> {
+    let head = bytes.get(..8)?.try_into().ok()?;
+    Some(f64::from_le_bytes(head)).filter(|value| value.is_finite())
 }
 
-/// Số khung hình dạng `N` hoặc `N|<phần lẻ: f64 hex>` (các thẻ `Start`, `Duration`, `In`).
+/// Số thực ghi dạng hex, ví dụ `0000000000003940…` = 25.0.
+pub fn hex_f64(text: &str) -> Option<f64> {
+    le_f64(&hex(text.trim().get(..16)?)?)
+}
+
+/// Vị trí hoặc độ dài tính bằng khung hình của timeline: `"359"`, hoặc `"359|00f4…"` (phần
+/// nguyên và phần lẻ). Rỗng nghĩa là 0.
 pub fn frames(text: &str) -> Option<f64> {
     let text = text.trim();
-    let (whole, fraction) = text.split_once('|').unwrap_or((text, ""));
-    let whole: f64 = if whole.is_empty() {
-        0.0
-    } else {
-        whole.parse().ok()?
-    };
-    let fraction = if fraction.is_empty() {
-        0.0
-    } else {
-        f64_le(&hex(fraction)?)?
-    };
-    Some(whole + fraction).filter(|value| value.is_finite())
-}
-
-// ---------------------------------------------------------------------------
-// QVariantMap (QDataStream, big-endian)
-// ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum Value {
-    Int(i64),
-    Float(f64),
-    Text(String),
-    Bytes(Vec<u8>),
-    List(Vec<Value>),
-    /// Map lồng bên trong: chỉ đọc để đi qua, chưa cần nội dung.
-    Other,
-}
-
-impl Value {
-    pub fn number(&self) -> Option<f64> {
-        match self {
-            Value::Int(value) => Some(*value as f64),
-            Value::Float(value) => Some(*value),
-            _ => None,
-        }
+    if text.is_empty() {
+        return Some(0.0);
+    }
+    match text.split_once('|') {
+        Some((whole, fraction)) => Some(whole.parse::<i64>().ok()? as f64 + hex_f64(fraction)?),
+        None => Some(text.parse::<i64>().ok()? as f64),
     }
 }
 
-/// Khối `[u32 = 1][số mục][khóa QString, QVariant]...`.
+// ---------------------------------------------------------------------------
+// QVariantMap
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, PartialEq)]
+pub enum Value {
+    Int(i64),
+    Double(f64),
+    Text(String),
+    Bytes(Vec<u8>),
+    /// Kiểu không cần dùng tới nội dung (map lồng, danh sách).
+    Other,
+}
+
+struct Reader<'a>(&'a [u8]);
+
+impl<'a> Reader<'a> {
+    fn take(&mut self, count: usize) -> Option<&'a [u8]> {
+        let (head, tail) = self.0.split_at_checked(count)?;
+        self.0 = tail;
+        Some(head)
+    }
+
+    fn array<const N: usize>(&mut self) -> Option<[u8; N]> {
+        self.take(N)?.try_into().ok()
+    }
+
+    fn u32(&mut self) -> Option<u32> {
+        self.array().map(u32::from_be_bytes)
+    }
+
+    /// Khối byte có độ dài đứng trước; `0xFFFFFFFF` là rỗng.
+    fn block(&mut self) -> Option<&'a [u8]> {
+        match self.u32()? {
+            u32::MAX => Some(&[]),
+            length => self.take(length as usize),
+        }
+    }
+
+    fn string(&mut self) -> Option<String> {
+        let (pairs, _) = self.block()?.as_chunks::<2>();
+        let units: Vec<u16> = pairs.iter().map(|&pair| u16::from_be_bytes(pair)).collect();
+        String::from_utf16(&units).ok()
+    }
+
+    fn variant(&mut self, depth: u8) -> Option<Value> {
+        let kind = self.u32()?;
+        self.take(1)?; // cờ null
+        Some(match kind {
+            1 => Value::Int(i64::from(self.array::<1>()?[0])),
+            2 => Value::Int(i64::from(i32::from_be_bytes(self.array()?))),
+            3 => Value::Int(i64::from(self.u32()?)),
+            4 | 5 => Value::Int(i64::from_be_bytes(self.array()?)),
+            6 => Value::Double(f64::from_be_bytes(self.array()?)),
+            8 => {
+                self.map(depth + 1)?;
+                Value::Other
+            }
+            9 => {
+                for _ in 0..self.u32()? {
+                    self.variant(depth.checked_add(1).filter(|d| *d <= MAX_DEPTH)?)?;
+                }
+                Value::Other
+            }
+            10 => Value::Text(self.string()?),
+            12 => Value::Bytes(self.block()?.to_vec()),
+            _ => return None,
+        })
+    }
+
+    fn map(&mut self, depth: u8) -> Option<HashMap<String, Value>> {
+        if depth > MAX_DEPTH {
+            return None;
+        }
+        let mut map = HashMap::new();
+        for _ in 0..self.u32()? {
+            let key = self.string()?;
+            map.insert(key, self.variant(depth)?);
+        }
+        Some(map)
+    }
+}
+
+/// `00000001` (phiên bản) rồi một `QVariantMap`.
 pub fn qt_map(data: &[u8]) -> Option<HashMap<String, Value>> {
     let mut reader = Reader(data);
     if reader.u32()? != 1 {
@@ -76,111 +142,13 @@ pub fn qt_map(data: &[u8]) -> Option<HashMap<String, Value>> {
     reader.map(0)
 }
 
-struct Reader<'a>(&'a [u8]);
-
-impl<'a> Reader<'a> {
-    fn take(&mut self, count: usize) -> Option<&'a [u8]> {
-        if count > self.0.len() {
-            return None;
-        }
-        let (head, rest) = self.0.split_at(count);
-        self.0 = rest;
-        Some(head)
-    }
-
-    fn u8(&mut self) -> Option<u8> {
-        Some(self.take(1)?[0])
-    }
-
-    fn u32(&mut self) -> Option<u32> {
-        Some(u32::from_be_bytes(self.take(4)?.try_into().ok()?))
-    }
-
-    fn u64(&mut self) -> Option<u64> {
-        Some(u64::from_be_bytes(self.take(8)?.try_into().ok()?))
-    }
-
-    /// QString: độ dài tính bằng byte rồi UTF-16BE; `0xFFFFFFFF` là chuỗi rỗng kiểu null.
-    fn text(&mut self) -> Option<String> {
-        let length = self.u32()?;
-        if length == u32::MAX {
-            return Some(String::new());
-        }
-        let units: Vec<u16> = self
-            .take(length as usize)?
-            .chunks_exact(2)
-            .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
-            .collect();
-        Some(String::from_utf16_lossy(&units))
-    }
-
-    /// Số phần tử của map/list; không thể nhiều hơn số byte còn lại.
-    fn count(&mut self) -> Option<usize> {
-        let count = self.u32()? as usize;
-        (count <= self.0.len()).then_some(count)
-    }
-
-    fn map(&mut self, depth: usize) -> Option<HashMap<String, Value>> {
-        let mut map = HashMap::new();
-        for _ in 0..self.count()? {
-            let key = self.text()?;
-            let value = self.value(depth + 1)?;
-            map.insert(key, value);
-        }
-        Some(map)
-    }
-
-    fn value(&mut self, depth: usize) -> Option<Value> {
-        if depth > MAX_DEPTH {
-            return None;
-        }
-        let kind = self.u32()?;
-        self.u8()?; // cờ "null"
-        Some(match kind {
-            1 => Value::Int(i64::from(self.u8()?)),
-            2 => Value::Int(i64::from(self.u32()? as i32)),
-            3 => Value::Int(i64::from(self.u32()?)),
-            4 | 5 => Value::Int(self.u64()? as i64),
-            6 => Value::Float(f64::from_bits(self.u64()?)),
-            8 => {
-                self.map(depth)?;
-                Value::Other
-            }
-            9 => {
-                let mut list = Vec::new();
-                for _ in 0..self.count()? {
-                    list.push(self.value(depth + 1)?);
-                }
-                Value::List(list)
-            }
-            10 => Value::Text(self.text()?),
-            11 => {
-                let mut list = Vec::new();
-                for _ in 0..self.count()? {
-                    list.push(Value::Text(self.text()?));
-                }
-                Value::List(list)
-            }
-            12 => {
-                let length = self.u32()?;
-                if length == u32::MAX {
-                    Value::Bytes(Vec::new())
-                } else {
-                    Value::Bytes(self.take(length as usize)?.to_vec())
-                }
-            }
-            _ => return None,
-        })
-    }
-}
-
 // ---------------------------------------------------------------------------
-// protobuf
+// Protobuf (không có schema) và zstd
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Field<'a> {
-    Varint,
+    Varint(u64),
     Fixed64([u8; 8]),
     Bytes(&'a [u8]),
     Fixed32,
@@ -189,7 +157,7 @@ pub enum Field<'a> {
 fn varint(reader: &mut Reader<'_>) -> Option<u64> {
     let mut value = 0u64;
     for shift in (0..64).step_by(7) {
-        let byte = reader.u8()?;
+        let byte = reader.array::<1>()?[0];
         value |= u64::from(byte & 0x7f) << shift;
         if byte < 0x80 {
             return Some(value);
@@ -198,21 +166,18 @@ fn varint(reader: &mut Reader<'_>) -> Option<u64> {
     None
 }
 
-/// Một tầng protobuf: (số trường, giá trị).
-pub fn proto(data: &[u8]) -> Option<Vec<(u64, Field<'_>)>> {
+/// Các trường của một thông điệp protobuf, theo thứ tự xuất hiện.
+pub fn fields(data: &[u8]) -> Option<Vec<(u64, Field<'_>)>> {
     let mut reader = Reader(data);
     let mut fields = Vec::new();
     while !reader.0.is_empty() {
         let key = varint(&mut reader)?;
-        let field = match key & 7 {
-            0 => {
-                varint(&mut reader)?;
-                Field::Varint
-            }
-            1 => Field::Fixed64(reader.take(8)?.try_into().ok()?),
+        let value = match key & 7 {
+            0 => Field::Varint(varint(&mut reader)?),
+            1 => Field::Fixed64(reader.array()?),
             2 => {
-                let length = varint(&mut reader)?;
-                Field::Bytes(reader.take(usize::try_from(length).ok()?)?)
+                let length = usize::try_from(varint(&mut reader)?).ok()?;
+                Field::Bytes(reader.take(length)?)
             }
             5 => {
                 reader.take(4)?;
@@ -220,49 +185,36 @@ pub fn proto(data: &[u8]) -> Option<Vec<(u64, Field<'_>)>> {
             }
             _ => return None,
         };
-        fields.push((key >> 3, field));
+        fields.push((key >> 3, value));
     }
     Some(fields)
 }
 
-// ---------------------------------------------------------------------------
-// Khối nén
-// ---------------------------------------------------------------------------
-
-/// `[cờ][dữ liệu]`: cờ `0x81` là nén zstd, `0x80` là không nén.
-pub fn flagged(data: &[u8]) -> Option<Vec<u8>> {
-    match data.split_first()? {
-        (0x81, body) => {
-            let decoder = ruzstd::decoding::StreamingDecoder::new(body).ok()?;
-            read_limited(decoder)
+/// Bỏ byte cờ và giải nén nếu cần.
+pub fn unpack(data: &[u8]) -> Option<Vec<u8>> {
+    let (&flag, mut body) = data.split_first()?;
+    match flag {
+        0x80 => Some(body.to_vec()),
+        0x81 => {
+            let decoder = ruzstd::decoding::StreamingDecoder::new(&mut body).ok()?;
+            let mut unpacked = Vec::new();
+            decoder
+                .take(MAX_UNPACKED + 1)
+                .read_to_end(&mut unpacked)
+                .ok()?;
+            (unpacked.len() as u64 <= MAX_UNPACKED).then_some(unpacked)
         }
-        (0x80, body) => Some(body.to_vec()),
         _ => None,
     }
 }
 
-/// Khối thông tin media: `[u32 = 2][u32 độ dài][cờ][dữ liệu]`.
-pub fn framed(data: &[u8]) -> Option<Vec<u8>> {
+/// Khối có tiêu đề: `00000002`, độ dài (u32 big-endian), rồi phần đưa cho [`unpack`].
+pub fn unpack_framed(data: &[u8]) -> Option<Vec<u8>> {
     let mut reader = Reader(data);
     if reader.u32()? != 2 {
         return None;
     }
-    let length = reader.u32()? as usize;
-    if length != reader.0.len() {
-        return None;
-    }
-    flagged(reader.0)
-}
-
-/// `[u32 độ dài sau khi giải nén][luồng zlib]` (`CompositionBA`).
-pub fn unzlib(data: &[u8]) -> Option<Vec<u8>> {
-    read_limited(flate2::read::ZlibDecoder::new(data.get(4..)?))
-}
-
-fn read_limited(reader: impl Read) -> Option<Vec<u8>> {
-    let mut out = Vec::new();
-    reader.take(MAX_UNPACKED).read_to_end(&mut out).ok()?;
-    Some(out)
+    unpack(reader.block()?)
 }
 
 #[cfg(test)]
@@ -270,37 +222,38 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reads_whole_and_fractional_frame_counts() {
-        assert_eq!(frames("57"), Some(57.0));
+    fn frame_positions_keep_their_fraction() {
+        assert_eq!(frames("90000"), Some(90000.0));
         assert_eq!(frames(""), Some(0.0));
-        // 0,25 dạng f64 little-endian.
-        assert_eq!(frames("359|000000000000d03f"), Some(359.25));
-        assert_eq!(frames("abc"), None);
+        assert_eq!(frames("55|000000000000e03f"), Some(55.5));
+        assert_eq!(frames("55|zz"), None);
+        assert_eq!(hex_f64("00000000000039400000000000000000"), Some(25.0));
     }
 
     #[test]
-    fn reads_a_qt_map() {
-        // {"n": int 5, "s": bytes [1, 2]}
-        let data = hex(concat!(
-            "00000001",
-            "00000002",
-            "00000002006e",
-            "000000020000000005",
-            "000000020073",
-            "0000000c00000000020102",
+    fn zstd_blob_from_a_real_project_unpacks_to_protobuf() {
+        // Keyframe của một clip đổi tốc độ, chép nguyên từ file `.drp` mẫu (chỉ chứa số).
+        let blob = hex(concat!(
+            "8128b52ffd60060015030094040a321a30000a4409291daebb9d411d4011f483933c6e",
+            "563140143905bedd152040113499aaacf51032dcc2d9a0219fbf6000d69eee15d63f40",
+            "cb8617ebb49b4540111f85eb51b89e4a0900b906944200040b1200f9ac9001c1a2249c",
+            "8c086801"
         ))
         .unwrap();
-        let map = qt_map(&data).unwrap();
-        assert_eq!(map["n"].number(), Some(5.0));
-        assert_eq!(map["s"], Value::Bytes(vec![1, 2]));
+        let unpacked = unpack(&blob).unwrap();
+        let keyframes = fields(&unpacked).unwrap();
+        assert_eq!(keyframes.len(), 4);
+        assert!(keyframes
+            .iter()
+            .all(|(number, value)| *number == 1 && matches!(value, Field::Bytes(_))));
+        // Khung bị cụt thì báo lỗi chứ không trả dữ liệu dở.
+        assert_eq!(unpack(&blob[..blob.len() / 2]), None);
     }
 
     #[test]
-    fn rejects_truncated_blobs_without_panicking() {
-        assert!(qt_map(&[0, 0, 0, 1, 0xff, 0xff, 0xff, 0xff]).is_none());
-        assert!(proto(&[0x0a, 0x7f, 1]).is_none());
-        assert!(framed(&[0, 0, 0, 2, 0, 0, 0, 9, 0x80]).is_none());
-        assert!(flagged(&[]).is_none());
-        assert!(hex("abc").is_none());
+    fn plain_protobuf_and_bad_input() {
+        assert_eq!(unpack(&[0x80, 0x08, 0x01]), Some(vec![0x08, 0x01]));
+        assert_eq!(fields(&[0x08, 0x01]), Some(vec![(1, Field::Varint(1))]));
+        assert_eq!(fields(&[0x0a, 0x05, 0x00]), None);
     }
 }

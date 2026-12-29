@@ -40,6 +40,26 @@ pub fn badge(text: impl Into<SharedString>, fg: Hsla, bg: Hsla) -> Div {
         .child(text.into())
 }
 
+/// Ô tích chọn tự vẽ: nền xanh kèm dấu tích khi được chọn.
+pub fn checkbox(selected: bool, size: f32, p: &Palette) -> Div {
+    let base = h_flex()
+        .flex_none()
+        .size(px(size))
+        .justify_center()
+        .rounded(px(4.))
+        .border_1();
+
+    if selected {
+        base.border_color(p.accent).bg(p.accent).child(
+            icon(Glyph::Check)
+                .size(px(size - 5.))
+                .text_color(p.on_accent),
+        )
+    } else {
+        base.border_color(p.border_strong).bg(p.inset)
+    }
+}
+
 /// Chấm tròn báo sắc thái (thanh trạng thái).
 pub fn dot(color: Hsla) -> Div {
     div().flex_none().size(px(7.)).rounded_full().bg(color)

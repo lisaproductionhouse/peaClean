@@ -1,147 +1,143 @@
-//! Media pool của dự án (`MediaPool/**/MpFolder.xml`): file media, thời lượng, và danh sách
-//! timeline.
+//! Media pool (`MediaPool/**/MpFolder.xml`): nơi giữ đường dẫn ĐÚNG của từng file media. Đường
+//! dẫn ghi trên item của timeline có thể là đường dẫn cũ từ trước khi relink.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 
-use roxmltree::{Document, Node};
+use roxmltree::Node;
 
-use super::blob::{self, Value};
-use super::child_text;
+use super::blob::{self, Field, Value};
+use super::{child, child_text, native_path};
 
-/// Một mục trong media pool: file video/audio, timeline, compound, generator...
-#[derive(Default)]
-pub struct Item {
-    pub path: Option<String>,
-    pub duration_secs: Option<f64>,
-    pub fps: Option<f64>,
-    /// Sequence nằm bên trong mục (timeline lồng, compound, multicam).
-    pub sequences: Vec<String>,
-    /// `CompositionBA` (hex) của composition Fusion nằm trong mục.
-    pub compositions: Vec<String>,
-    pub generator: bool,
+#[derive(Debug, Default)]
+pub struct PoolItem {
+    /// File media chính; `None` với generator, timeline...
+    pub path: Option<PathBuf>,
+    /// File khác mà item dùng (ví dụ audio đã đồng bộ).
+    pub extra_paths: Vec<PathBuf>,
+    /// Thời lượng file gốc (giây).
+    pub total_secs: Option<f64>,
+    /// Item là timeline hoặc compound clip: `DbId` của `Sm2Sequence` bên trong.
+    pub sequence: Option<String>,
+    pub is_generator: bool,
 }
 
-pub struct Timeline {
-    pub sequence: String,
+#[derive(Debug)]
+pub struct TimelineRef {
     pub name: String,
+    pub sequence: String,
     pub fps: Option<f64>,
+    /// Thời điểm tạo (giây Unix).
+    pub created: Option<i64>,
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct Pool {
-    items: HashMap<String, Item>,
-    /// `UniqueMediaPoolItemId` -> `DbId`.
-    aliases: HashMap<String, String>,
-    pub timelines: Vec<Timeline>,
+    pub items: HashMap<String, PoolItem>,
+    /// Các timeline của dự án.
+    pub timelines: Vec<TimelineRef>,
 }
 
 impl Pool {
-    pub fn get(&self, id: &str) -> Option<&Item> {
-        self.items
-            .get(id)
-            .or_else(|| self.items.get(self.aliases.get(id)?))
-    }
+    /// Thêm một thư mục của media pool; `None` nếu XML không đọc được.
+    pub fn add_folder(&mut self, xml: &str) -> Option<()> {
+        let document = roxmltree::Document::parse(xml).ok()?;
+        let items = document
+            .descendants()
+            .filter(|node| node.has_tag_name("MediaVec"))
+            .flat_map(|list| list.children())
+            .filter(|node| node.has_tag_name("Element"))
+            .filter_map(|element| element.children().find(Node::is_element));
 
-    pub fn read(&mut self, document: &Document<'_>) {
-        for node in document.descendants().filter(Node::is_element) {
-            let tag = node.tag_name().name();
-            if tag == "Sm2Timeline" {
-                self.add_timeline(node);
-            } else if tag.starts_with("Sm2Mp") && tag != "Sm2MpFolder" {
-                self.add_item(node);
+        for node in items {
+            let Some(id) = node.attribute("DbId") else {
+                continue;
+            };
+            let sequence = node
+                .descendants()
+                .find(|child| child.has_tag_name("Sm2Sequence"));
+            if node.has_tag_name("Sm2MpTimelineClip") {
+                // Timeline không có `Sm2Sequence` vẫn phải liệt kê, để báo lỗi thay vì bỏ sót.
+                self.timelines.push(TimelineRef {
+                    name: child_text(node, "Name").unwrap_or_default().to_string(),
+                    sequence: sequence
+                        .and_then(|found| found.attribute("DbId"))
+                        .unwrap_or_default()
+                        .to_string(),
+                    fps: sequence
+                        .and_then(|found| child_text(found, "FrameRate"))
+                        .and_then(blob::hex_f64),
+                    created: node
+                        .descendants()
+                        .find(|child| child.has_tag_name("Sm2Timeline"))
+                        .and_then(|found| child_text(found, "CreateTimeInSecs"))
+                        .and_then(|seconds| seconds.parse().ok()),
+                });
             }
-        }
-    }
 
-    fn add_timeline(&mut self, node: Node<'_, '_>) {
-        let Some(sequence) = node
-            .children()
-            .find(|c| c.has_tag_name("Sequence"))
-            .and_then(|c| c.children().find(|c| c.has_tag_name("Sm2Sequence")))
-        else {
-            return;
-        };
-        let Some(id) = sequence.attribute("DbId") else {
-            return;
-        };
-        if self.timelines.iter().any(|t| t.sequence == id) {
-            return;
-        }
-        self.timelines.push(Timeline {
-            sequence: id.to_string(),
-            name: child_text(node, "Name")
-                .unwrap_or("Timeline không tên")
-                .to_string(),
-            fps: child_text(sequence, "FrameRate")
-                .and_then(|text| blob::f64_le(&blob::hex(text)?))
-                .filter(|fps| *fps > 0.0),
-        });
-    }
+            // Phần video đứng trước, để đường dẫn chính là của video.
+            let video = child(node, "Video")
+                .into_iter()
+                .flat_map(|v| v.descendants());
+            let mut paths: Vec<PathBuf> = video
+                .chain(node.descendants())
+                .filter(|child| child.has_tag_name("Clip"))
+                .filter_map(|clip| media_path(clip.text()?))
+                .collect();
+            let path = (!paths.is_empty()).then(|| paths.remove(0));
+            paths.retain(|other| Some(other) != path.as_ref());
 
-    fn add_item(&mut self, node: Node<'_, '_>) {
-        let Some(id) = node.attribute("DbId") else {
-            return;
-        };
-        let mut item = Item {
-            generator: node.has_tag_name("Sm2MpGenerator"),
-            ..Item::default()
-        };
-        // Video và ảnh ghi ở `BtVideoInfo`; file chỉ có tiếng ở `BtAudioInfo`.
-        let find = |tag| node.descendants().find(|n| n.has_tag_name(tag));
-        if let Some(info) = find("BtVideoInfo").or_else(|| find("BtAudioInfo")) {
-            item.path = child_text(info, "Clip").and_then(clip_path);
-            if let Some(time) =
-                child_text(info, "Time").and_then(|text| blob::qt_map(&blob::hex(text)?))
-            {
-                item.fps = match time.get("FrameRate") {
-                    Some(Value::Bytes(raw)) => blob::f64_le(raw).filter(|fps| *fps > 0.0),
-                    _ => None,
-                };
-                item.duration_secs = time
-                    .get("NumFrames")
-                    .and_then(Value::number)
-                    .zip(item.fps)
-                    .map(|(frames, fps)| frames / fps)
-                    .filter(|secs| *secs > 0.0);
-            }
+            self.items.insert(
+                id.to_string(),
+                PoolItem {
+                    path,
+                    extra_paths: paths,
+                    total_secs: duration(node),
+                    sequence: sequence
+                        .and_then(|found| found.attribute("DbId"))
+                        .map(str::to_string),
+                    is_generator: node.has_tag_name("Sm2MpGenerator"),
+                },
+            );
         }
-        for child in node.descendants().filter(Node::is_element) {
-            if child.has_tag_name("Sm2Sequence") {
-                item.sequences
-                    .extend(child.attribute("DbId").map(str::to_string));
-            } else if child.has_tag_name("CompositionBA") {
-                let text = child.text().map(str::trim).filter(|t| !t.is_empty());
-                item.compositions.extend(text.map(str::to_string));
-            }
-        }
-        if let Some(alias) = child_text(node, "UniqueMediaPoolItemId") {
-            self.aliases.insert(alias.to_string(), id.to_string());
-        }
-        self.items.insert(id.to_string(), item);
+        Some(())
     }
 }
 
-/// Đường dẫn file từ khối `Clip`: protobuf với trường 1 là thư mục, trường 2 là tên file.
-fn clip_path(text: &str) -> Option<String> {
-    let payload = blob::framed(&blob::hex(text)?)?;
-    let mut folder = None;
-    let mut name = None;
-    for (number, field) in blob::proto(&payload)? {
-        if let blob::Field::Bytes(raw) = field {
-            match number {
-                1 => folder = std::str::from_utf8(raw).ok(),
-                2 => name = std::str::from_utf8(raw).ok(),
-                _ => {}
-            }
+/// Blob `Clip`: protobuf với trường 1 là thư mục, trường 2 là tên file.
+fn media_path(text: &str) -> Option<PathBuf> {
+    let data = blob::unpack_framed(&blob::hex(text)?)?;
+    let (mut folder, mut name) = ("", "");
+    for (number, value) in blob::fields(&data)? {
+        match (number, value) {
+            (1, Field::Bytes(bytes)) => folder = std::str::from_utf8(bytes).ok()?,
+            (2, Field::Bytes(bytes)) => name = std::str::from_utf8(bytes).ok()?,
+            _ => {}
         }
     }
-    let (folder, name) = (folder?, name?);
-    if folder.is_empty() || name.is_empty() {
+    if name.is_empty() {
         return None;
     }
-    let separator = if folder.contains('\\') { '\\' } else { '/' };
-    Some(format!(
-        "{}{separator}{name}",
-        folder.trim_end_matches(separator)
-    ))
+    let folder = folder.trim_end_matches(['/', '\\']);
+    Some(if folder.is_empty() {
+        native_path(name)
+    } else {
+        native_path(&format!("{folder}/{name}"))
+    })
+}
+
+/// Thời lượng file video: `Video/BtVideoInfo/Time` là map Qt có `NumFrames` và `FrameRate`.
+fn duration(item: Node) -> Option<f64> {
+    let time = child(child(child(item, "Video")?, "BtVideoInfo")?, "Time")?;
+    let map = blob::qt_map(&blob::hex(time.text()?)?)?;
+    let frames = match map.get("NumFrames")? {
+        Value::Int(frames) => *frames as f64,
+        Value::Double(frames) => *frames,
+        _ => return None,
+    };
+    let Value::Bytes(rate) = map.get("FrameRate")? else {
+        return None;
+    };
+    let fps = blob::le_f64(rate).filter(|fps| *fps > 0.0)?;
+    (frames > 0.0).then_some(frames / fps)
 }

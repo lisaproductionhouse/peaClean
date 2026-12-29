@@ -150,7 +150,7 @@ fn auto_body(state: &AppState, p: &Palette, cx: &mut Context<AppRoot>) -> AnyEle
     if state.summary().valid == 0 {
         return empty_folders(
             "Chưa có timeline hợp lệ",
-            "Nạp file XML hoặc .drp ở cột trái: thư mục footage sẽ được tìm tự động.",
+            "Nạp file timeline ở cột trái: thư mục footage sẽ được tìm tự động.",
             p,
         )
         .into_any_element();
@@ -606,7 +606,7 @@ fn finished_body(report: &ScanReport, p: &Palette) -> impl IntoElement {
             )
         });
 
-    // Tỷ lệ "chưa dùng" quá cao thường nghĩa là còn thiếu một số timeline.
+    // Tỷ lệ "chưa dùng" quá cao thường nghĩa là còn thiếu file XML của một số timeline.
     let too_many = !report.cancelled && report.unused_ratio() > UNUSED_WARN_RATIO;
     let warning = h_flex()
         .w_full()
@@ -625,7 +625,7 @@ fn finished_body(report: &ScanReport, p: &Palette) -> impl IntoElement {
                 .text_size(px(12.5))
                 .text_color(p.warning)
                 .child(format!(
-                    "Hơn một nửa số file media ({:.0}%) bị đánh dấu chưa dùng. Hãy kiểm tra đã nạp đủ mọi timeline chưa trước khi dọn.",
+                    "Hơn một nửa số file media ({:.0}%) bị đánh dấu chưa dùng. Hãy kiểm tra đã nạp và chọn đủ mọi timeline chưa trước khi dọn.",
                     report.unused_ratio() * 100.0
                 )),
         );

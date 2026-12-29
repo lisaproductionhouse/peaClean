@@ -1,5 +1,4 @@
-//! LÕI XỬ LÝ: đọc FCP7 XML và dự án `.drp`, ghi `.llc`, duyệt thư mục và di chuyển file
-//! (phần lớn chuyển từ bản egui; bộ đọc `.drp` là phần mới).
+//! LÕI XỬ LÝ chuyển từ bản egui: đọc FCP7 XML và dự án Resolve (`.drp`), ghi `.llc`, duyệt thư mục và di chuyển file.
 //!
 //! Rust thuần, không dính GPUI. Các hàm ở đây đụng tới đĩa nên chỉ được gọi qua `RealBackend`
 //! từ luồng nền (xem `effects.rs`).
