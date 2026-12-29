@@ -2,7 +2,7 @@ name: Build Windows EXE
 
 on:
   push:
-    branches: [ "main", "ver2" ]
+    branches: [ "main", "main2" ]
   workflow_dispatch:
 
 permissions:
