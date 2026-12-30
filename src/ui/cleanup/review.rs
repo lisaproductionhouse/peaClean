@@ -84,7 +84,7 @@ pub fn render(
     let ScanRun::Finished(report) = &state.scan else {
         return notice(
             "Chưa có kết quả quét",
-            "Hãy thêm thư mục và bấm “Quét và so sánh” ở tab Thư mục. Các clip chưa dùng sẽ hiện ở đây để bạn chọn lọc.",
+            "Kết quả tự hiện khi đã có timeline và thư mục cần rà soát (tab Thư mục). Các clip chưa dùng nằm ở đây để bạn chọn lọc.",
             p,
         )
         .into_any_element();

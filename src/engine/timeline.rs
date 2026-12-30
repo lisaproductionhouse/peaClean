@@ -15,7 +15,7 @@ use crate::backend::TimelineInspection;
 use crate::paths;
 use crate::state::{ClipFacts, LogLine, SequenceFacts, Tone};
 
-const BYTES_PER_MB: f64 = 1024.0 * 1024.0;
+pub(crate) const BYTES_PER_MB: f64 = 1024.0 * 1024.0;
 
 /// Đọc và kiểm tra một file timeline. Chạy ở luồng nền.
 pub fn inspect(path: &Path) -> TimelineInspection {

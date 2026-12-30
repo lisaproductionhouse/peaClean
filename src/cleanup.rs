@@ -13,7 +13,7 @@ use crate::engine::scan::is_footage;
 use crate::paths;
 use crate::state::{
     AppState, FolderId, FolderMode, LogLine, MediaFile, MoveItem, MoveJob, MoveProgress,
-    ScanFolder, ScanProgress, ScanRun, SkippedFolder, Tone, UnusedClip, UsedSet,
+    ScanFolder, ScanProgress, ScanRun, SkippedFolder, TimelineStatus, Tone, UnusedClip, UsedSet,
 };
 
 /// Tên thư mục chờ xóa, nằm ngay trong thư mục được quét. Ứng dụng KHÔNG xóa file, chỉ chuyển vào đây.
@@ -255,6 +255,7 @@ pub fn prepare(state: &AppState, id: u64) -> Result<ScanProgress, &'static str> 
 
     Ok(ScanProgress {
         id,
+        announce: false,
         recursive: !auto || state.auto.recursive,
         skip: if auto {
             state.auto.excluded.iter().cloned().collect()
@@ -316,8 +317,19 @@ pub fn move_blocker(state: &AppState) -> Option<&'static str> {
             Some("Chưa chọn clip nào để di chuyển")
         }
         ScanRun::Finished(_) => None,
-        _ => Some("Hãy quét thư mục trước"),
+        ScanRun::Running(_) => Some("Đang quét…"),
+        ScanRun::Idle => Some("Chưa có kết quả quét"),
     }
+}
+
+/// Số file timeline không đọc được: clip của chúng có thể bị coi nhầm là chưa dùng.
+pub fn unreadable_timelines(state: &AppState) -> usize {
+    state
+        .timelines
+        .iter()
+        .filter(|entry| matches!(entry.status, TimelineStatus::Warning { .. }))
+        .filter(|entry| matches!(entry.kind.as_str(), "XML" | "FCPXML" | "DRP"))
+        .count()
 }
 
 /// Dựng danh sách việc di chuyển từ các clip đang chọn.

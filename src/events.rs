@@ -8,8 +8,8 @@ use std::path::PathBuf;
 
 use crate::backend::{ExportOutcome, MoveOutcome, TimelineInspection};
 use crate::state::{
-    CleanupView, ConvertView, ExportJob, ExtendEdge, FilterKind, FolderId, FolderMode, MediaFile,
-    MoveJob, Page, PreviewFilter, ReviewFilter, TimelineId,
+    CleanupView, ConvertView, ExportJob, ExtendEdge, FileStamp, FilterKind, FolderId, FolderMode,
+    MediaFile, MoveJob, Page, PreviewFilter, ReviewFilter, TimelineId,
 };
 
 #[derive(Clone, Debug)]
@@ -29,8 +29,16 @@ pub enum UiEvent {
     ClearTimelines,
     /// Bật/tắt một timeline (theo thứ tự trong file) của một dự án `.drp`.
     ToggleSequence(TimelineId, usize),
-    /// Tác vụ nền đã đọc xong một file timeline.
-    TimelineInspected(TimelineId, TimelineInspection),
+    /// Tác vụ nền đã đọc xong một file timeline; kèm dấu của file lúc đọc.
+    TimelineInspected(TimelineId, TimelineInspection, Option<FileStamp>),
+
+    // --- Cập nhật theo thời gian thực ---
+    /// Quay lại cửa sổ, hoặc bấm F5: kiểm tra lại mọi thứ trên đĩa.
+    Refresh,
+    /// File timeline có dấu khác lần đọc trước (mỗi nhịp theo dõi đều báo cho tới khi đọc lại).
+    FilesChangedOnDisk(Vec<(TimelineId, FileStamp)>),
+    /// Dung lượng (MB) của từng file media, `None` nếu không còn.
+    MediaChecked(Vec<(PathBuf, Option<f64>)>),
     /// Không mở được hộp thoại chọn file của hệ điều hành.
     DialogFailed(String),
 

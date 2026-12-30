@@ -7,12 +7,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::backend::{Backend, RealBackend};
-use crate::controller::Controller;
+use crate::controller::{self, Controller};
 use crate::effects::{self, Effect};
 use crate::engine::drp::fixture;
 use crate::events::UiEvent;
 use crate::state::{
-    AppState, ConvertRun, ExtendEdge, FolderMode, MoveRun, Page, ScanRun, TimelineStatus,
+    AppState, CleanupView, ConvertRun, ExtendEdge, FolderMode, MoveRun, Page, ScanRun,
+    TimelineStatus,
 };
 
 struct App {
@@ -38,7 +39,21 @@ impl App {
 
     /// Gửi một sự kiện rồi chạy hết mọi việc nền mà nó sinh ra.
     fn send(&mut self, event: UiEvent) {
-        let mut queue: VecDeque<Effect> = self.controller.handle(&mut self.state, event).into();
+        let effects = self.controller.handle(&mut self.state, event);
+        self.run(effects);
+    }
+
+    /// Một nhịp theo dõi file timeline, như vòng lặp trong `app.rs`.
+    fn watch(&mut self) {
+        let watched = controller::watch_list(&self.state);
+        let changed = effects::changed_files(watched, self.backend.as_ref());
+        if !changed.is_empty() {
+            self.send(UiEvent::FilesChangedOnDisk(changed));
+        }
+    }
+
+    fn run(&mut self, effects: Vec<Effect>) {
+        let mut queue: VecDeque<Effect> = effects.into();
         while let Some(effect) = queue.pop_front() {
             if let Some(event) = effects::perform(effect, self.backend.as_ref()) {
                 queue.extend(self.controller.handle(&mut self.state, event));
@@ -339,17 +354,14 @@ fn a_resolve_project_counts_only_the_newest_timeline_by_default() {
     assert_eq!(crate::cleanup::only_in_excluded(&app.state), 0);
 
     app.send(UiEvent::AddScanFolders(vec![footage.clone()]));
-    app.send(UiEvent::StartScan);
     assert_eq!(unused_names(&app), ["unused.mp4"]);
 
     // Đổi sang chỉ "Assembly": C.mp4 được báo trước là chỉ nằm ở timeline khác, rồi thành thừa.
     app.send(UiEvent::ToggleSequence(id, 0));
     app.send(UiEvent::ToggleSequence(id, 1));
-    assert!(matches!(app.state.scan, ScanRun::Idle));
     assert_eq!(included(&app), ["Assembly"]);
     assert_eq!(status(&app), TimelineStatus::Valid { clip_count: 2 });
     assert_eq!(crate::cleanup::only_in_excluded(&app.state), 1);
-    app.send(UiEvent::StartScan);
     assert_eq!(unused_names(&app), ["C.mp4", "unused.mp4"]);
 
     // Timeline cuối cùng không bỏ được.
@@ -423,15 +435,10 @@ fn auto_mode_scans_the_folders_that_hold_the_footage() {
     assert_eq!(auto_folders(&app), [(card1.clone(), 1), (card2.clone(), 1)]);
     assert!(app.state.auto.missing.is_empty());
 
-    app.send(UiEvent::StartScan);
+    // Không cần bấm gì: có thư mục là quét, đổi cách quét là quét lại.
     assert_eq!(unused_names(&app), ["extra.mp4"]);
 
     app.send(UiEvent::SetScanSubfolders(true));
-    assert!(
-        matches!(app.state.scan, ScanRun::Idle),
-        "đổi cách quét thì bỏ kết quả cũ"
-    );
-    app.send(UiEvent::StartScan);
     assert_eq!(unused_names(&app), ["deep.mp4", "extra.mp4"]);
 
     // Bỏ một thư mục thì không quét nó nữa; khôi phục thì có lại.
@@ -493,11 +500,14 @@ fn missing_footage_can_be_skipped_or_the_scan_dropped() {
     let mut app = App::new();
     app.send(UiEvent::SelectPage(Page::Cleanup));
     app.send(UiEvent::DropPaths(vec![xml]));
+    // Tự quét phần tìm được mà không hỏi; "Quét lại" thì mới hỏi về file thiếu.
+    assert!(!app.state.auto.relinking);
+    assert_eq!(unused_names(&app), ["B.mp4"]);
     app.send(UiEvent::StartScan);
     assert!(app.state.auto.relinking);
     app.send(UiEvent::CancelRelink);
     assert!(!app.state.auto.relinking && !app.state.auto.scan_after);
-    assert!(matches!(app.state.scan, ScanRun::Idle));
+    assert_eq!(unused_names(&app), ["B.mp4"]);
 
     app.send(UiEvent::StartScan);
     app.send(UiEvent::RelinkFolders(vec![scratch.0.join("footage")]));
@@ -526,8 +536,8 @@ fn adding_a_folder_by_hand_switches_to_manual_mode() {
     assert_eq!(unused_names(&app), ["B.mp4"]);
 
     app.send(UiEvent::SetFolderMode(FolderMode::Auto));
-    assert!(matches!(app.state.scan, ScanRun::Idle));
     assert_eq!(auto_folders(&app), [(scratch.0.join("footage"), 1)]);
+    assert_eq!(unused_names(&app), Vec::<String>::new());
     // Danh sách tự thêm vẫn còn khi quay lại.
     app.send(UiEvent::SetFolderMode(FolderMode::Manual));
     assert_eq!(app.state.folders.len(), 1);
@@ -564,4 +574,169 @@ fn nothing_can_move_while_a_rescan_is_still_locating_footage() {
     }
     assert!(app.state.auto.relinking);
     assert!(matches!(app.state.scan, ScanRun::Idle));
+}
+
+// ---------------------------------------------------------------------------
+// Theo thời gian thực
+// ---------------------------------------------------------------------------
+
+/// Clip thừa đang không được chọn để di chuyển.
+fn unticked(app: &App) -> Vec<String> {
+    let ScanRun::Finished(report) = &app.state.scan else {
+        panic!("chưa quét xong");
+    };
+    let pairs = report.unused.iter().zip(&app.state.review.selected);
+    pairs
+        .filter(|(_, selected)| !**selected)
+        .map(|(clip, _)| clip.name.clone())
+        .collect()
+}
+
+#[test]
+fn results_follow_the_disk_and_keep_what_was_unticked() {
+    let scratch = Scratch::new("live");
+    let used = scratch.file("footage/A.mp4", "video");
+    scratch.file("footage/B.mp4", "video");
+    scratch.file("footage/C.mp4", "video");
+    let xml = scratch.file("a.xml", &timeline_xml(&[(&used, 0, 25)]));
+
+    let mut app = App::new();
+    app.send(UiEvent::DropPaths(vec![xml]));
+    assert_eq!(unused_names(&app), ["B.mp4", "C.mp4"]);
+    let ScanRun::Finished(report) = &app.state.scan else {
+        unreachable!()
+    };
+    let b = report
+        .unused
+        .iter()
+        .position(|c| c.name == "B.mp4")
+        .unwrap();
+    app.send(UiEvent::ToggleUnused(b, false));
+    app.send(UiEvent::SetCleanupView(CleanupView::Review));
+
+    // Chép thêm file rồi quay lại cửa sổ: tự thấy, không đổi tab, B vẫn không được chọn.
+    scratch.file("footage/D.mp4", "video");
+    app.send(UiEvent::Refresh);
+    assert_eq!(unused_names(&app), ["B.mp4", "C.mp4", "D.mp4"]);
+    assert_eq!(app.state.cleanup_view, CleanupView::Review);
+    assert_eq!(unticked(&app), ["B.mp4"]);
+
+    // Quét lại vì đổi cách quét cũng giữ lựa chọn.
+    app.send(UiEvent::SetScanSubfolders(true));
+    assert_eq!(unticked(&app), ["B.mp4"]);
+
+    // Đang xác nhận di chuyển thì danh sách không đổi dưới tay người dùng.
+    app.send(UiEvent::RequestMove);
+    scratch.file("footage/E.mp4", "video");
+    app.send(UiEvent::Refresh);
+    assert!(app.state.review.confirming);
+    assert_eq!(unused_names(&app).len(), 3);
+}
+
+#[test]
+fn a_rewritten_timeline_is_read_again() {
+    let scratch = Scratch::new("reload");
+    let a = scratch.file("footage/A.mp4", "video");
+    let b = scratch.file("footage/B.mp4", "video");
+    let xml = scratch.file("a.xml", &timeline_xml(&[(&a, 0, 25)]));
+
+    let mut app = App::new();
+    app.send(UiEvent::DropPaths(vec![xml.clone()]));
+    assert_eq!(unused_names(&app), ["B.mp4"]);
+
+    // Xuất lại timeline có thêm B: thấy cùng một dấu hai lần mới đọc lại.
+    fs::write(&xml, timeline_xml(&[(&a, 0, 25), (&b, 0, 25)])).unwrap();
+    app.watch();
+    assert_eq!(unused_names(&app), ["B.mp4"]);
+    app.watch();
+    assert_eq!(unused_names(&app), Vec::<String>::new());
+
+    // Bản mới bị hỏng: giữ bản đã đọc trước.
+    fs::write(&xml, "<xmeml").unwrap();
+    app.watch();
+    app.watch();
+    assert_eq!(unused_names(&app), Vec::<String>::new());
+    assert_eq!(
+        app.state.timelines[0].status,
+        TimelineStatus::Valid { clip_count: 2 }
+    );
+    let toasts = &app.state.toasts;
+    assert!(toasts
+        .iter()
+        .any(|toast| toast.text.contains("đang dùng bản đã đọc trước")));
+    let watched = controller::watch_list(&app.state);
+    assert!(effects::changed_files(watched, app.backend.as_ref()).is_empty());
+}
+
+#[test]
+fn reloading_a_project_keeps_the_chosen_timelines() {
+    let scratch = Scratch::new("drpreload");
+    let drp = fixture::project(&scratch.0);
+    let mut app = App::new();
+    app.send(UiEvent::DropPaths(vec![drp.clone()]));
+    let id = app.state.timelines[0].id;
+    app.send(UiEvent::ToggleSequence(id, 0));
+    let chosen = |app: &App| -> Vec<String> {
+        let included = app.state.timelines[0].included();
+        included.map(|sequence| sequence.name.clone()).collect()
+    };
+    assert_eq!(chosen(&app), ["Assembly", "Final"]);
+
+    // Ghi lại file, như khi xuất lại dự án.
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+    let file = fs::File::options().write(true).open(&drp).unwrap();
+    file.set_modified(later).unwrap();
+    drop(file);
+    app.watch();
+    app.watch();
+    assert_eq!(chosen(&app), ["Assembly", "Final"]);
+    assert_eq!(app.state.timelines[0].stamp.unwrap().modified, Some(later));
+}
+
+#[test]
+fn editing_folders_during_a_scan_restarts_it() {
+    let scratch = Scratch::new("restart");
+    let used = scratch.file("footage/A.mp4", "video");
+    scratch.file("x/B.mp4", "video");
+    scratch.file("y/C.mp4", "video");
+    let xml = scratch.file("a.xml", &timeline_xml(&[(&used, 0, 25)]));
+
+    let mut app = App::new();
+    app.send(UiEvent::DropPaths(vec![xml]));
+    // Giữ việc nền lại để lượt quét vẫn đang chạy khi thêm thư mục tiếp theo.
+    let add = |app: &mut App, name: &str| {
+        let folders = vec![scratch.0.join(name)];
+        app.controller
+            .handle(&mut app.state, UiEvent::AddScanFolders(folders))
+    };
+    let first = add(&mut app, "x");
+    assert!(app.state.scan.is_running());
+    let second = add(&mut app, "y");
+    app.run(first);
+    app.run(second);
+    assert_eq!(unused_names(&app), ["B.mp4", "C.mp4"]);
+}
+
+#[test]
+fn a_finished_conversion_is_flagged_once_things_change() {
+    let scratch = Scratch::new("outdated");
+    let a = scratch.file("A.mp4", "video");
+    let xml = scratch.file("a.xml", &timeline_xml(&[(&a, 0, 25)]));
+
+    let mut app = App::new();
+    app.send(UiEvent::DropPaths(vec![xml]));
+    app.send(UiEvent::StartConvert);
+    assert!(matches!(app.state.run, ConvertRun::Finished(_)));
+    assert!(!app.state.convert_outdated);
+
+    app.send(UiEvent::SetExtend(ExtendEdge::In, 1.0));
+    assert!(app.state.convert_outdated);
+    app.send(UiEvent::StartConvert);
+    assert!(!app.state.convert_outdated);
+
+    // File media biến mất (rút ổ đĩa): quay lại cửa sổ là thấy.
+    fs::remove_file(&a).unwrap();
+    app.send(UiEvent::Refresh);
+    assert!(!app.state.timelines[0].sequences[0].clips[0].source_found);
+    assert!(app.state.convert_outdated);
 }

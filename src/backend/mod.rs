@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::state::{ExportJob, MediaFile, MoveJob, SequenceFacts};
+use crate::state::{ExportJob, FileStamp, MediaFile, MoveJob, SequenceFacts};
 
 pub mod real;
 
@@ -62,6 +62,9 @@ pub trait Backend: Send + Sync {
 
     /// File (hoặc chuỗi ảnh) còn ở `path` không?
     fn file_exists(&self, path: &Path) -> bool;
+
+    /// Dấu của một file (thời điểm ghi, dung lượng); `None` nếu không phải file đang có.
+    fn file_stamp(&self, path: &Path) -> Option<FileStamp>;
 
     /// Tìm trong `roots` file cùng tên với từng mục của `wanted`; trả về (đường dẫn cũ, mới).
     fn find_files(&self, roots: &[PathBuf], wanted: &[PathBuf]) -> Vec<(PathBuf, PathBuf)>;

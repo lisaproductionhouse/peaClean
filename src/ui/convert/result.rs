@@ -195,7 +195,18 @@ pub fn action_bar(
 
     let left: AnyElement = match &state.run {
         ConvertRun::Running(progress) => progress_block(progress, p).into_any_element(),
-        _ => plan_text(summary, blocker, state.convert.needs_output_dir(), p).into_any_element(),
+        _ => {
+            // Đã đổi sau lần chạy trước: file .llc trên đĩa không còn khớp với kế hoạch này.
+            let outdated = matches!(state.run, ConvertRun::Finished(_)) && state.convert_outdated;
+            plan_text(
+                summary,
+                blocker,
+                state.convert.needs_output_dir(),
+                outdated,
+                p,
+            )
+            .into_any_element()
+        }
     };
 
     let right: AnyElement = match &state.run {
@@ -263,17 +274,20 @@ fn plan_text(
     summary: &PlanSummary,
     blocker: Option<&'static str>,
     needs_dir: bool,
+    outdated: bool,
     p: &Palette,
 ) -> impl IntoElement {
+    let planned = format!(
+        "tạo {} file .llc, bỏ qua {} clip",
+        summary.export, summary.skipped
+    );
     let (text, color) = match blocker {
         Some(reason) => (reason.to_string(), if needs_dir { p.warning } else { p.text_muted }),
-        None => (
-            format!(
-                "Dự kiến tạo {} file .llc, bỏ qua {} clip",
-                summary.export, summary.skipped
-            ),
-            p.text,
+        None if outdated => (
+            format!("Đã đổi sau lần chuyển đổi trước: sẽ {planned}"),
+            p.warning,
         ),
+        None => (format!("Dự kiến {planned}"), p.text),
     };
 
     div()

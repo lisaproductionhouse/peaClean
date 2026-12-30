@@ -6,9 +6,10 @@
 //! - Clip thừa (`review`): danh sách xem trước để chọn lọc; chiếm toàn bộ chiều cao còn lại.
 //! - Kết quả (`result`): kết quả di chuyển vào thư mục `Trash`.
 //!
-//! Thanh hành động ở đáy cột luôn hiện và đổi theo hoàn cảnh: "Quét và so sánh" khi chưa quét,
-//! "Di chuyển file" khi đã có kết quả quét, một bước xác nhận riêng trước khi di chuyển, tiến trình
-//! kèm "Hủy" khi đang chạy. Ứng dụng không bao giờ xóa file: mọi thứ chỉ được chuyển vào `Trash`.
+//! Quét chạy tự động mỗi khi timeline hay thư mục đổi. Thanh hành động ở đáy cột luôn hiện: nút
+//! chính chỉ để di chuyển file (khóa kèm lý do khi chưa thể), bên cạnh là "Quét lại" hoặc "Hủy
+//! quét"; trước khi di chuyển có một bước xác nhận riêng. Ứng dụng không bao giờ xóa file: mọi thứ
+//! chỉ được chuyển vào `Trash`.
 
 mod folders;
 mod relink;
@@ -57,6 +58,7 @@ pub fn render(
         .child(tabs_row(state, p, cx));
 
     let at_risk = cleanup::only_in_excluded(state);
+    let unreadable = cleanup::unreadable_timelines(state);
     let body: AnyElement = match state.cleanup_view {
         CleanupView::Folders => workspace::scroll_body(folders::render(state, p, cx)),
         CleanupView::Review => review::render(state, inputs, p, cx),
@@ -69,14 +71,30 @@ pub fn render(
         .h_full()
         .bg(p.bg)
         .child(header)
-        .when(at_risk > 0, |this| this.child(excluded_banner(at_risk, p)))
+        .when(at_risk > 0, |this| {
+            this.child(warning_banner(
+                format!(
+                    "{at_risk} file chỉ nằm ở timeline chưa chọn (cột trái): dọn dẹp sẽ coi là \
+                     chưa dùng."
+                ),
+                p,
+            ))
+        })
+        .when(unreadable > 0, |this| {
+            this.child(warning_banner(
+                format!(
+                    "{unreadable} file timeline không đọc được: clip của chúng có thể bị coi là \
+                     chưa dùng."
+                ),
+                p,
+            ))
+        })
         .child(body)
         .child(action_bar(state, p, cx))
 }
 
-/// Dự án `.drp` còn timeline chưa chọn: nhắc ở mọi góc nhìn khi có file chỉ nằm ở đó, vì chúng
-/// sẽ bị đề xuất chuyển đi.
-fn excluded_banner(files: usize, p: &Palette) -> impl IntoElement {
+/// Cảnh báo luôn hiện ở mọi góc nhìn khi kết quả có thể đề xuất chuyển nhầm file.
+fn warning_banner(text: String, p: &Palette) -> impl IntoElement {
     h_flex()
         .flex_none()
         .w_full()
@@ -92,10 +110,7 @@ fn excluded_banner(files: usize, p: &Palette) -> impl IntoElement {
                 .min_w_0()
                 .text_size(px(12.))
                 .text_color(p.warning)
-                .child(format!(
-                    "{files} file chỉ nằm ở timeline chưa chọn (cột trái): dọn dẹp sẽ coi là \
-                     chưa dùng."
-                )),
+                .child(text),
         )
 }
 
@@ -156,18 +171,12 @@ fn action_bar(state: &AppState, p: &Palette, cx: &mut Context<AppRoot>) -> impl 
         status_text(state, scan_blocker, move_blocker, p).into_any_element()
     };
 
-    // Bên phải: nút chính theo hoàn cảnh.
+    // Bên phải: nút chính chỉ để di chuyển file; quét chạy tự động.
     let right: AnyElement = if state.move_run.is_running() {
         Button::new("cancel-move")
             .outline()
             .label("Hủy")
             .on_click(send::<ClickEvent>(cx, UiEvent::CancelMove))
-            .into_any_element()
-    } else if state.scan.is_running() {
-        Button::new("cancel-scan")
-            .outline()
-            .label("Hủy")
-            .on_click(send::<ClickEvent>(cx, UiEvent::CancelScan))
             .into_any_element()
     } else if confirming {
         h_flex()
@@ -187,44 +196,50 @@ fn action_bar(state: &AppState, p: &Palette, cx: &mut Context<AppRoot>) -> impl 
             )
             .into_any_element()
     } else {
-        match &state.scan {
-            ScanRun::Finished(report) if !report.cancelled => h_flex()
-                .gap(px(8.))
-                .when_some(single_holding(state), |this, dir| {
-                    this.child(
-                        Button::new("open-holding-bar")
-                            .outline()
-                            .icon(icon(Glyph::FolderOpen))
-                            .label("Mở thư mục Trash")
-                            .on_click(send::<ClickEvent>(cx, UiEvent::OpenHoldingDir(dir))),
-                    )
-                })
-                .child(
-                    Button::new("rescan")
+        let scanning = state.scan.is_running();
+        // Lý do chưa di chuyển được: điều kiện quét trước, rồi mới tới danh sách.
+        let reason = match state.scan {
+            ScanRun::Idle => scan_blocker.or(move_blocker),
+            _ => move_blocker,
+        };
+        let label = match state.review.selected_count() {
+            count if reason.is_none() => format!("Di chuyển {count} clip"),
+            _ => "Di chuyển file".to_string(),
+        };
+        h_flex()
+            .gap(px(8.))
+            .when_some(single_holding(state), |this, dir| {
+                this.child(
+                    Button::new("open-holding-bar")
                         .outline()
-                        .icon(icon(Glyph::Search))
-                        .label("Quét lại")
-                        .on_click(send::<ClickEvent>(cx, UiEvent::StartScan)),
+                        .icon(icon(Glyph::FolderOpen))
+                        .label("Mở thư mục Trash")
+                        .on_click(send::<ClickEvent>(cx, UiEvent::OpenHoldingDir(dir))),
                 )
-                .child(
-                    Button::new("request-move")
-                        .primary()
-                        .icon(icon(Glyph::Archive))
-                        .label("Di chuyển file")
-                        .disabled(move_blocker.is_some())
-                        .when_some(move_blocker, |this, reason| this.tooltip(reason))
-                        .on_click(send::<ClickEvent>(cx, UiEvent::RequestMove)),
-                )
-                .into_any_element(),
-            _ => Button::new("start-scan")
-                .primary()
-                .icon(icon(Glyph::Search))
-                .label("Quét và so sánh")
-                .disabled(scan_blocker.is_some())
-                .when_some(scan_blocker, |this, reason| this.tooltip(reason))
-                .on_click(send::<ClickEvent>(cx, UiEvent::StartScan))
-                .into_any_element(),
-        }
+            })
+            .child(if scanning {
+                Button::new("cancel-scan")
+                    .outline()
+                    .label("Hủy quét")
+                    .on_click(send::<ClickEvent>(cx, UiEvent::CancelScan))
+            } else {
+                Button::new("rescan")
+                    .outline()
+                    .icon(icon(Glyph::Search))
+                    .label("Quét lại")
+                    .disabled(scan_blocker.is_some())
+                    .on_click(send::<ClickEvent>(cx, UiEvent::StartScan))
+            })
+            .child(
+                Button::new("request-move")
+                    .primary()
+                    .icon(icon(Glyph::Archive))
+                    .label(label)
+                    .disabled(reason.is_some())
+                    .when_some(reason, |this, reason| this.tooltip(reason))
+                    .on_click(send::<ClickEvent>(cx, UiEvent::RequestMove)),
+            )
+            .into_any_element()
     };
 
     h_flex()
@@ -322,8 +337,10 @@ fn status_text(
                         format!("{folders} thư mục, còn {missing} file video chưa tìm thấy"),
                         p.warning,
                     )
+                } else if folders == 0 {
+                    ("Chưa có thư mục nào để quét".to_string(), p.text_muted)
                 } else {
-                    (format!("Sẵn sàng quét {folders} thư mục"), p.text)
+                    ("Chưa quét: bấm “Quét lại”".to_string(), p.text_muted)
                 }
             }
         },

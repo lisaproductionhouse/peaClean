@@ -44,7 +44,7 @@ pub fn render(state: &AppState, p: &Palette, cx: &mut Context<AppRoot>) -> impl 
 
 fn folders_card(state: &AppState, p: &Palette, cx: &mut Context<AppRoot>) -> impl IntoElement {
     let auto = state.folder_mode == FolderMode::Auto;
-    let scanning = state.scan.is_running();
+    let locked = state.move_run.is_running();
 
     let right = h_flex()
         .gap(px(6.))
@@ -58,7 +58,7 @@ fn folders_card(state: &AppState, p: &Palette, cx: &mut Context<AppRoot>) -> imp
                     .ghost()
                     .xsmall()
                     .label("Xóa hết")
-                    .disabled(scanning || state.folders.is_empty())
+                    .disabled(locked || state.folders.is_empty())
                     .on_click(send::<ClickEvent>(cx, UiEvent::ClearScanFolders)),
             )
             .child(
@@ -67,7 +67,7 @@ fn folders_card(state: &AppState, p: &Palette, cx: &mut Context<AppRoot>) -> imp
                     .small()
                     .icon(icon(Glyph::Plus))
                     .label("Thêm thư mục…")
-                    .disabled(scanning)
+                    .disabled(locked)
                     .on_click(send::<ClickEvent>(cx, UiEvent::PickScanFolder)),
             )
         });
@@ -142,7 +142,7 @@ fn mode_row(state: &AppState, p: &Palette, cx: &mut Context<AppRoot>) -> impl In
 /// Danh sách thư mục của chế độ Tự động.
 fn auto_body(state: &AppState, p: &Palette, cx: &mut Context<AppRoot>) -> AnyElement {
     let auto = &state.auto;
-    let scanning = state.scan.is_running();
+    let locked = state.move_run.is_running();
 
     if auto.folders.is_empty() && (auto.busy == Some(AutoTask::Locating) || state.is_reading()) {
         return hint("Đang tìm thư mục footage…", p).into_any_element();
@@ -182,7 +182,7 @@ fn auto_body(state: &AppState, p: &Palette, cx: &mut Context<AppRoot>) -> AnyEle
             remove: UiEvent::ExcludeAutoFolder(folder.id),
         };
         let last = index + 1 == total;
-        rows.push(folder_row(index, folder, row, last, scanning, p, cx).into_any_element());
+        rows.push(folder_row(index, folder, row, last, locked, p, cx).into_any_element());
     }
     for (index, folder) in auto.skipped.iter().enumerate() {
         let last = auto.folders.len() + index + 1 == total;
@@ -193,17 +193,17 @@ fn auto_body(state: &AppState, p: &Palette, cx: &mut Context<AppRoot>) -> AnyEle
         .w_full()
         .children(rows)
         .when(!auto.missing.is_empty(), |this| {
-            this.child(missing_banner(auto.missing.len(), scanning, p, cx))
+            this.child(missing_banner(auto.missing.len(), locked, p, cx))
         })
         .when(!auto.excluded.is_empty(), |this| {
-            this.child(excluded_note(auto.excluded.len(), scanning, p, cx))
+            this.child(excluded_note(auto.excluded.len(), locked, p, cx))
         })
         .into_any_element()
 }
 
 /// Danh sách thư mục người dùng tự thêm.
 fn manual_body(state: &AppState, p: &Palette, cx: &mut Context<AppRoot>) -> AnyElement {
-    let scanning = state.scan.is_running();
+    let locked = state.move_run.is_running();
     let count = state.folders.len();
     if count == 0 {
         return empty_folders(
@@ -231,7 +231,7 @@ fn manual_body(state: &AppState, p: &Palette, cx: &mut Context<AppRoot>) -> AnyE
                 remove: UiEvent::RemoveScanFolder(folder.id),
             };
             let last = index + 1 == count;
-            folder_row(index, folder, row, last, scanning, p, cx).into_any_element()
+            folder_row(index, folder, row, last, locked, p, cx).into_any_element()
         })
         .collect();
     let warning = (!pairs.is_empty()).then(|| nested_warning(&state.folders, &pairs, p));
@@ -256,7 +256,7 @@ fn folder_row(
     folder: &ScanFolder,
     row: RowInfo,
     last: bool,
-    scanning: bool,
+    locked: bool,
     p: &Palette,
     cx: &mut Context<AppRoot>,
 ) -> impl IntoElement {
@@ -319,7 +319,7 @@ fn folder_row(
                 .xsmall()
                 .icon(icon(Glyph::Close))
                 .tooltip(row.remove_tip)
-                .disabled(scanning)
+                .disabled(locked)
                 .on_click(send::<ClickEvent>(cx, row.remove)),
         )
 }
@@ -368,7 +368,7 @@ fn skipped_row(folder: &SkippedFolder, last: bool, p: &Palette) -> impl IntoElem
 /// Dải báo còn file video không tìm thấy, kèm nút mở hộp thoại chọn lại.
 fn missing_banner(
     count: usize,
-    scanning: bool,
+    locked: bool,
     p: &Palette,
     cx: &mut Context<AppRoot>,
 ) -> impl IntoElement {
@@ -396,14 +396,14 @@ fn missing_banner(
                 .outline()
                 .xsmall()
                 .label("Chọn lại…")
-                .disabled(scanning)
+                .disabled(locked)
                 .on_click(send::<ClickEvent>(cx, UiEvent::OpenRelink)),
         )
 }
 
 fn excluded_note(
     count: usize,
-    scanning: bool,
+    locked: bool,
     p: &Palette,
     cx: &mut Context<AppRoot>,
 ) -> impl IntoElement {
@@ -427,7 +427,7 @@ fn excluded_note(
                 .ghost()
                 .xsmall()
                 .label("Khôi phục")
-                .disabled(scanning)
+                .disabled(locked)
                 .on_click(send::<ClickEvent>(cx, UiEvent::RestoreAutoFolders)),
         )
 }
@@ -519,21 +519,18 @@ fn scan_card(state: &AppState, p: &Palette) -> impl IntoElement {
         ScanRun::Idle => (
             widgets::badge("Chưa quét", p.text_muted, p.raised),
             hint(
-                match state.folder_mode {
-                    FolderMode::Auto => {
-                        "Bấm “Quét và so sánh” để đối chiếu các thư mục trên với timeline đã nạp."
-                    }
-                    FolderMode::Manual => {
-                        "Thêm thư mục rồi bấm “Quét và so sánh” để đối chiếu với các timeline đã nạp."
-                    }
-                },
+                "Kết quả tự hiện khi đã có timeline hợp lệ và thư mục cần rà soát.",
                 p,
             )
             .into_any_element(),
         ),
         ScanRun::Running(progress) => (
             widgets::badge(
-                format!("Đang quét {}/{}", progress.current_folder(), progress.folders),
+                format!(
+                    "Đang quét {}/{}",
+                    progress.current_folder(),
+                    progress.folders
+                ),
                 p.info,
                 p.info_wash,
             ),

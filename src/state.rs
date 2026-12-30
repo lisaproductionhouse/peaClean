@@ -5,6 +5,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use crate::paths;
 use crate::plan::PlanSet;
@@ -106,6 +107,13 @@ pub struct SequenceFacts {
     pub notes: Vec<LogLine>,
 }
 
+/// Dấu của một file trên đĩa, để biết nó vừa được ghi lại (ví dụ xuất lại từ Resolve).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FileStamp {
+    pub modified: Option<SystemTime>,
+    pub len: u64,
+}
+
 /// Một file timeline đã nạp vào phiên làm việc.
 #[derive(Clone, Debug)]
 pub struct TimelineEntry {
@@ -117,6 +125,12 @@ pub struct TimelineEntry {
     pub status: TimelineStatus,
     /// Các timeline trong file (rỗng nếu file chưa đọc xong hoặc không hợp lệ).
     pub sequences: Vec<SequenceFacts>,
+    /// Dấu của file ở lần đọc gần nhất.
+    pub stamp: Option<FileStamp>,
+    /// Dấu mới vừa thấy một lần; thấy lại y hệt nghĩa là file đã ghi xong và được đọc lại.
+    pub changed: Option<FileStamp>,
+    /// Người dùng đã tự chọn timeline trong file: đọc lại thì giữ lựa chọn theo tên.
+    pub chosen_by_user: bool,
 }
 
 impl TimelineEntry {
@@ -137,6 +151,9 @@ impl TimelineEntry {
             kind,
             status,
             sequences: Vec::new(),
+            stamp: None,
+            changed: None,
+            chosen_by_user: false,
         }
     }
 
@@ -366,7 +383,7 @@ pub struct FilterSetting {
 }
 
 /// Toàn bộ tùy chọn của tính năng chuyển đổi sang .llc.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ConvertSettings {
     /// Giây cộng thêm trước điểm vào của mỗi đoạn cắt.
     pub extend_in: f64,
@@ -847,6 +864,8 @@ impl FrameSequence {
 pub struct ScanProgress {
     /// Mã lần quét: kết quả liệt kê của một lần quét đã hủy bị bỏ qua.
     pub id: u64,
+    /// Người dùng tự bấm quét: xong thì báo bằng thông báo nổi.
+    pub announce: bool,
     /// Quét cả thư mục con.
     pub recursive: bool,
     /// Thư mục không được quét (đã chuẩn hóa).
@@ -924,6 +943,18 @@ pub struct ScanReport {
 }
 
 impl ScanReport {
+    /// Cùng số file và cùng danh sách clip thừa (đường dẫn, dung lượng).
+    pub fn same_results(&self, other: &ScanReport) -> bool {
+        self.scanned == other.scanned
+            && self.used == other.used
+            && self.unused.len() == other.unused.len()
+            && self
+                .unused
+                .iter()
+                .zip(&other.unused)
+                .all(|(a, b)| a.path == b.path && a.total_mb() == b.total_mb())
+    }
+
     /// Tỷ lệ video, audio, ảnh chưa dùng trên tổng số file loại đó đã quét (0..=1). File khác
     /// không tính: timeline không bao giờ dùng chúng nên sẽ làm cảnh báo bật oan.
     pub fn unused_ratio(&self) -> f64 {
@@ -998,12 +1029,19 @@ pub struct ReviewState {
     pub visible: Vec<usize>,
     /// Đang chờ người dùng xác nhận bước di chuyển cuối cùng.
     pub confirming: bool,
+    /// Đường dẫn (đã chuẩn hóa) người dùng đã bỏ chọn: vẫn được bỏ chọn sau khi quét lại.
+    pub kept: HashSet<String>,
 }
 
 impl ReviewState {
-    /// Chọn mọi clip của một kết quả quét mới (giữ nguyên chữ tìm kiếm và nhóm lọc).
+    /// Chọn mọi clip của một kết quả quét mới, trừ clip người dùng đã bỏ chọn trước đó (giữ
+    /// nguyên chữ tìm kiếm và nhóm lọc).
     pub fn reset(&mut self, report: &ScanReport) {
-        self.selected = vec![true; report.unused.len()];
+        self.selected = report
+            .unused
+            .iter()
+            .map(|clip| !self.kept.contains(&paths::normalize(&clip.path)))
+            .collect();
         self.confirming = false;
         self.refresh(report);
     }
@@ -1221,6 +1259,14 @@ pub struct AppState {
     pub folder_mode: FolderMode,
     pub auto: AutoScan,
     pub scan: ScanRun,
+    /// Đầu vào của lần quét vừa đổi: quét lại ngay khi trang Dọn dẹp đang mở.
+    pub scan_stale: bool,
+    /// File trên đĩa có thể đã đổi: quét ngầm, chỉ thay kết quả khi khác.
+    pub refresh_due: bool,
+    /// Lượt quét ngầm đang chạy (kết quả cũ vẫn hiện).
+    pub background_scan: Option<ScanProgress>,
+    /// Timeline hoặc cấu hình đã đổi sau lần chuyển đổi gần nhất.
+    pub convert_outdated: bool,
     pub review: ReviewState,
     pub move_run: MoveRun,
     /// Kế hoạch xuất .llc đã tính sẵn (làm mới khi timeline hoặc cấu hình đổi).
@@ -1253,6 +1299,10 @@ impl AppState {
             folder_mode: FolderMode::default(),
             auto: AutoScan::default(),
             scan: ScanRun::Idle,
+            scan_stale: false,
+            refresh_due: false,
+            background_scan: None,
+            convert_outdated: false,
             review: ReviewState::default(),
             move_run: MoveRun::Idle,
             plan: PlanSet::default(),

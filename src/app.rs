@@ -1,13 +1,14 @@
 //! VIEW GỐC của ứng dụng.
 //!
-//! `AppRoot` chỉ làm bốn việc: giữ `AppState`, nhận `UiEvent` qua `dispatch`, chạy việc nặng
-//! (`Effect`) ở luồng nền, và ghép các khối giao diện trong `ui/` thành bố cục:
+//! `AppRoot` chỉ làm năm việc: giữ `AppState`, nhận `UiEvent` qua `dispatch`, chạy việc nặng
+//! (`Effect`) ở luồng nền, theo dõi file timeline và việc quay lại cửa sổ (cập nhật theo thời gian
+//! thực), và ghép các khối giao diện trong `ui/` thành bố cục:
 //!
 //! ```text
 //! ┌──────────────────────┬─────────────────────────────────────┐
 //! │ peaLLC + phiên bản   │ Không gian làm việc                 │
 //! │ [Chuyển đổi][Dọn dẹp]│ (theo trang đang chọn),             │
-//! │ Timeline XML         │ cao hết cửa sổ                      │
+//! │ Timeline             │ cao hết cửa sổ                      │
 //! │ (dùng chung)         │                                     │
 //! │ trạng thái           │                                     │
 //! └──────────────────────┴─────────────────────────────────────┘
@@ -21,7 +22,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
 use crate::backend::{Backend, RealBackend};
-use crate::controller::Controller;
+use crate::controller::{self, Controller};
 use crate::effects::{self, Effect};
 use crate::events::UiEvent;
 use crate::settings;
@@ -34,6 +35,8 @@ use crate::ui::convert::ConvertInputs;
 
 /// Nhịp của bộ đếm thời gian làm các thông báo nổi tự biến mất.
 const TOAST_TICK_MS: u64 = 250;
+/// Nhịp kiểm tra file timeline có được ghi lại không (ví dụ vừa xuất lại từ Resolve).
+const WATCH_MS: u64 = 2000;
 
 pub struct AppRoot {
     state: AppState,
@@ -52,6 +55,8 @@ pub struct AppRoot {
     toast_active: bool,
     /// Bản chữ của thiết lập đã ghi ra đĩa gần nhất, để chỉ ghi lại khi có thay đổi.
     saved_settings: String,
+    /// Vòng theo dõi file timeline; chạy suốt vòng đời cửa sổ.
+    _watcher: Task<()>,
 }
 
 impl AppRoot {
@@ -72,6 +77,12 @@ impl AppRoot {
         let (convert_inputs, mut subscriptions) = ConvertInputs::new(&state.convert, window, cx);
         let (cleanup_inputs, cleanup_subscriptions) = CleanupInputs::new(window, cx);
         subscriptions.extend(cleanup_subscriptions);
+        // Quay lại cửa sổ (từ Resolve, Explorer...): kiểm tra lại những gì trên đĩa.
+        subscriptions.push(cx.observe_window_activation(window, |root, window, cx| {
+            if window.is_window_active() {
+                root.dispatch(UiEvent::Refresh, cx);
+            }
+        }));
         shortcuts::register(cx);
 
         Self {
@@ -84,7 +95,39 @@ impl AppRoot {
             toast_ticker: None,
             toast_active: false,
             saved_settings,
+            _watcher: Self::watch_timelines(cx),
         }
+    }
+
+    /// Vài giây một lần xem file timeline có được ghi lại không. Không đổi gì thì không vẽ lại.
+    fn watch_timelines(cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor()
+                .timer(Duration::from_millis(WATCH_MS))
+                .await;
+            let Ok((watched, backend)) = this.update(cx, |root, _| {
+                (controller::watch_list(&root.state), root.backend.clone())
+            }) else {
+                break;
+            };
+            if watched.is_empty() {
+                continue;
+            }
+            let changed = cx
+                .background_executor()
+                .spawn(async move { effects::changed_files(watched, backend.as_ref()) })
+                .await;
+            if changed.is_empty() {
+                continue;
+            }
+            let event = UiEvent::FilesChangedOnDisk(changed);
+            if this
+                .update(cx, |root, cx| root.dispatch(event, cx))
+                .is_err()
+            {
+                break;
+            }
+        })
     }
 
     /// Cho các khối giao diện đọc trạng thái (ví dụ danh sách ảo hóa, nơi bộ dựng dòng chạy sau

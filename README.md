@@ -37,9 +37,9 @@ Thử ngay:
    hiện chưa đọc được (sẽ báo lý do ngay trên dòng file).
 2. Sang trang Chuyển đổi LLC, đổi khoảng an toàn, bật vài bộ lọc, chọn thư mục xuất, **đóng ứng
    dụng rồi mở lại**: thiết lập được khôi phục, còn danh sách timeline và thư mục thì bắt đầu trống.
-3. Trang Chuyển đổi LLC: tab Xem trước (danh sách ảo hóa), bấm Chuyển đổi. Khi xong có thông báo
-   nổi ở góc dưới phải.
-4. Trang Dọn dẹp clip: xem thư mục được tìm tự động (hoặc chọn "Tùy chọn" rồi tự thêm), quét, chọn
+3. Trang Chuyển đổi LLC: tab Xem trước (danh sách ảo hóa) cập nhật theo tùy chọn, bấm Chuyển
+   đổi. Khi xong có thông báo nổi ở góc dưới phải.
+4. Trang Dọn dẹp clip: thư mục được tìm và quét tự động (hoặc chọn "Tùy chọn" rồi tự thêm), chọn
    lọc ở tab Clip thừa, di chuyển.
 5. Thử các phím tắt bên dưới.
 
@@ -75,6 +75,19 @@ PEACLEAN_XML=a.xml PEACLEAN_DRP=a.drp cargo test golden -- --ignored --nocapture
 Test này kiểm tra hai bộ đọc dùng cùng tập file media và cho cùng các đoạn (chỉ lệch vài khung do
 làm tròn).
 
+## Cập nhật theo thời gian thực
+
+Không có nút "tính" nào phải bấm: nút chính của mỗi trang chỉ để thực hiện (Chuyển đổi, Di chuyển).
+
+- Kế hoạch chuyển đổi đổi ngay theo khoảng an toàn, bộ lọc, nơi lưu và timeline. Đổi sau khi đã
+  chuyển đổi thì thanh dưới cùng báo rằng file `.llc` trên đĩa chưa khớp.
+- Trang Dọn dẹp tự quét khi timeline, thư mục, chế độ, "Gồm thư mục con" hay ô chọn timeline đổi.
+  Clip đã bỏ tick vẫn được bỏ tick sau khi quét lại.
+- File timeline được ghi đè (xuất lại từ Resolve) được đọc lại sau vài giây, giữ các timeline bạn đã
+  chọn. Bản mới không đọc được thì giữ bản cũ và cảnh báo.
+- Quay lại cửa sổ (hoặc F5): kiểm tra lại file media còn đó không, tìm lại footage và quét ngầm;
+  danh sách chỉ đổi khi có khác biệt, và không đổi khi đang xác nhận di chuyển.
+
 ## Phím tắt
 
 | Phím             | Việc                                                             |
@@ -82,7 +95,8 @@ làm tròn).
 | Ctrl/Cmd + 1     | trang Dọn dẹp clip                                               |
 | Ctrl/Cmd + 2     | trang Chuyển đổi LLC                                             |
 | Ctrl/Cmd + O     | thêm file timeline                                               |
-| Ctrl/Cmd + Enter | việc chính của trang (Chuyển đổi, Quét, hoặc mở bước Di chuyển)  |
+| Ctrl/Cmd + Enter | thực hiện việc chính của trang (Chuyển đổi, mở bước Di chuyển)   |
+| F5               | làm mới: kiểm tra lại file trên đĩa, quét lại                    |
 | Esc              | hủy việc đang chạy, đóng hộp thoại chọn lại, hoặc thoát bước xác nhận |
 
 Bước "Xác nhận di chuyển" cố ý không có phím tắt: phải bấm chuột.
@@ -166,7 +180,8 @@ Trang Dọn dẹp clip có hai chế độ, mặc định là Tự động:
   ảnh tĩnh không tính khi tìm thư mục. Gốc ổ đĩa, thư mục người dùng và thư mục chung (Desktop,
   Documents, Downloads, Movies, Music, Pictures, Videos) không được quét tự động. Thư mục con chỉ được
   quét khi bật "Gồm thư mục con". Có thể bỏ từng thư mục khỏi lần quét.
-- File không còn ở chỗ cũ: bấm quét thì hộp thoại chọn lại hiện ra. Chọn hoặc thả thư mục đang chứa
+- File không còn ở chỗ cũ: phần tìm được vẫn tự quét, kèm dòng nhắc; bấm "Quét lại" hoặc "Chọn
+  lại…" thì hộp thoại chọn lại hiện ra. Chọn hoặc thả thư mục đang chứa
   file; file được tìm theo tên (gồm thư mục con), trùng tên thì ưu tiên đường dẫn giống đường dẫn cũ
   nhất. "Bỏ qua và quét" chỉ quét các thư mục đã tìm được. Việc chọn lại chỉ áp dụng cho Dọn dẹp clip.
 - **Tùy chọn:** tự thêm thư mục như trước; thư mục con luôn được quét. Thả thư mục vào trang Dọn dẹp

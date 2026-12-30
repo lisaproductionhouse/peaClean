@@ -8,12 +8,19 @@ use std::path::PathBuf;
 
 use crate::backend::Backend;
 use crate::events::UiEvent;
-use crate::state::{ExportJob, FolderId, MoveJob, TimelineId};
+use crate::state::{ExportJob, FileStamp, FolderId, MoveJob, TimelineId};
+
+/// File timeline đang theo dõi: (mã, đường dẫn, dấu ở lần đọc gần nhất).
+pub type Watched = (TimelineId, PathBuf, Option<FileStamp>);
 
 #[derive(Clone, Debug)]
 pub enum Effect {
     /// Đọc một file timeline.
     InspectTimeline { id: TimelineId, path: PathBuf },
+    /// Xem file timeline nào đã được ghi lại.
+    CheckTimelines(Vec<Watched>),
+    /// Xem các file media còn đó không và nặng bao nhiêu.
+    CheckMedia(Vec<PathBuf>),
     /// Liệt kê file của một thư mục rà soát. `scan` là mã lần quét.
     ListFolder {
         scan: u64,
@@ -44,9 +51,29 @@ pub enum Effect {
 /// Thực hiện một việc nặng và trả về sự kiện báo kết quả. Gọi ở luồng nền.
 pub fn perform(effect: Effect, backend: &dyn Backend) -> Option<UiEvent> {
     match effect {
-        Effect::InspectTimeline { id, path } => Some(UiEvent::TimelineInspected(
-            id,
-            backend.inspect_timeline(&path),
+        Effect::InspectTimeline { id, path } => {
+            // Lấy dấu trước khi đọc: file đổi trong lúc đọc sẽ được đọc lại.
+            let stamp = backend.file_stamp(&path);
+            Some(UiEvent::TimelineInspected(
+                id,
+                backend.inspect_timeline(&path),
+                stamp,
+            ))
+        }
+        Effect::CheckTimelines(watched) => {
+            let changed = changed_files(watched, backend);
+            (!changed.is_empty()).then_some(UiEvent::FilesChangedOnDisk(changed))
+        }
+        Effect::CheckMedia(paths) => Some(UiEvent::MediaChecked(
+            paths
+                .into_iter()
+                .map(|path| {
+                    let size = backend
+                        .file_stamp(&path)
+                        .map(|stamp| stamp.len as f64 / crate::engine::timeline::BYTES_PER_MB);
+                    (path, size)
+                })
+                .collect(),
         )),
         Effect::ListFolder {
             scan,
@@ -91,4 +118,15 @@ pub fn perform(effect: Effect, backend: &dyn Backend) -> Option<UiEvent> {
         }
         Effect::OpenFolder(_) => None,
     }
+}
+
+/// Các file có dấu khác lần đọc trước. File không còn thì giữ nguyên dữ liệu đã đọc.
+pub fn changed_files(watched: Vec<Watched>, backend: &dyn Backend) -> Vec<(TimelineId, FileStamp)> {
+    watched
+        .into_iter()
+        .filter_map(|(id, path, known)| {
+            let current = backend.file_stamp(&path)?;
+            (known != Some(current)).then_some((id, current))
+        })
+        .collect()
 }

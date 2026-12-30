@@ -1,4 +1,4 @@
-//! HỘP THOẠI CHỌN LẠI (relink) của chế độ Tự động: hiện khi bấm quét (hoặc "Chọn lại…") mà có
+//! HỘP THOẠI CHỌN LẠI (relink) của chế độ Tự động: hiện khi bấm "Quét lại" (hoặc "Chọn lại…") mà có
 //! file video trong XML không còn ở chỗ cũ.
 //!
 //! Người dùng chọn (hoặc thả vào) thư mục đang chứa file; việc tìm chạy ở luồng nền

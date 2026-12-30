@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use super::{Backend, ExportOutcome, MoveOutcome, TimelineInspection};
 use crate::engine;
-use crate::state::{ExportJob, MediaFile, MoveJob};
+use crate::state::{ExportJob, FileStamp, MediaFile, MoveJob};
 
 pub struct RealBackend;
 
@@ -42,6 +42,14 @@ impl Backend for RealBackend {
 
     fn file_exists(&self, path: &Path) -> bool {
         engine::locate::exists(path)
+    }
+
+    fn file_stamp(&self, path: &Path) -> Option<FileStamp> {
+        let meta = std::fs::metadata(path).ok().filter(|meta| meta.is_file())?;
+        Some(FileStamp {
+            modified: meta.modified().ok(),
+            len: meta.len(),
+        })
     }
 
     fn find_files(&self, roots: &[PathBuf], wanted: &[PathBuf]) -> Vec<(PathBuf, PathBuf)> {

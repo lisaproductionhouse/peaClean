@@ -5,7 +5,8 @@
 //! | Ctrl/Cmd + 1        | trang Dọn dẹp clip                                           |
 //! | Ctrl/Cmd + 2        | trang Chuyển đổi LLC                                         |
 //! | Ctrl/Cmd + O        | thêm file timeline                                           |
-//! | Ctrl/Cmd + Enter    | việc chính của trang (Chuyển đổi, Quét, hoặc Di chuyển file)  |
+//! | Ctrl/Cmd + Enter    | thực hiện việc chính của trang (Chuyển đổi, Di chuyển file)  |
+//! | F5                  | làm mới: kiểm tra lại file trên đĩa, quét lại                |
 //! | Esc                 | hủy việc đang chạy, hoặc thoát bước xác nhận di chuyển        |
 //!
 //! Các phím gắn với hành động ở cấp ứng dụng (`App::on_action`) nên hoạt động bất kể phần tử nào
@@ -19,7 +20,14 @@ use crate::state::{AppState, Page, ScanRun};
 
 actions!(
     peallc,
-    [ShowConvertPage, ShowCleanupPage, AddTimelines, RunPrimary, CancelCurrent]
+    [
+        ShowConvertPage,
+        ShowCleanupPage,
+        AddTimelines,
+        RunPrimary,
+        RefreshNow,
+        CancelCurrent
+    ]
 );
 
 /// Gắn phím vào các hành động. Gọi một lần khi khởi động, sau `gpui_kit::init`.
@@ -37,6 +45,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(convert, ShowConvertPage, None),
         KeyBinding::new(add, AddTimelines, None),
         KeyBinding::new(run, RunPrimary, None),
+        KeyBinding::new("f5", RefreshNow, None),
         KeyBinding::new("escape", CancelCurrent, None),
     ]);
 }
@@ -48,6 +57,7 @@ pub fn register(cx: &mut Context<AppRoot>) {
     bind::<ShowCleanupPage>(&weak, cx, |_| Some(UiEvent::SelectPage(Page::Cleanup)));
     bind::<AddTimelines>(&weak, cx, |_| Some(UiEvent::PickTimelines));
     bind::<RunPrimary>(&weak, cx, primary_event);
+    bind::<RefreshNow>(&weak, cx, refresh_event);
     bind::<CancelCurrent>(&weak, cx, cancel_event);
 }
 
@@ -86,11 +96,26 @@ fn primary_event(state: &AppState) -> Option<UiEvent> {
                 let idle = state.auto.busy.is_none();
                 return idle.then_some(UiEvent::PickRelinkFolder);
             }
+            // Quét là việc tự động; phím này chỉ thực hiện.
             match &state.scan {
                 ScanRun::Finished(report) if !report.cancelled => Some(UiEvent::RequestMove),
-                _ => Some(UiEvent::StartScan),
+                _ => None,
             }
         }
+    }
+}
+
+/// Làm mới thủ công. Lượt quét đã hủy (hoặc chưa chạy được) thì quét lại luôn.
+fn refresh_event(state: &AppState) -> Option<UiEvent> {
+    let waiting = match &state.scan {
+        ScanRun::Finished(report) => report.cancelled,
+        ScanRun::Idle => true,
+        ScanRun::Running(_) => false,
+    };
+    if state.page == Page::Cleanup && waiting {
+        Some(UiEvent::StartScan)
+    } else {
+        Some(UiEvent::Refresh)
     }
 }
 
