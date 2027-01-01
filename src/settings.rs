@@ -7,12 +7,15 @@
 //! Định dạng là một file chữ thuần, mỗi dòng `khóa=giá trị`, dễ đọc và dễ sửa tay. Dòng lạ hoặc giá
 //! trị hỏng bị bỏ qua (dùng mặc định), giá trị số luôn được kẹp vào giới hạn của `NumberSpec`.
 //! Chỉ dùng thư viện chuẩn, không cần thêm crate nào.
+//!
+//! App từng tên là peaLLC: lần đầu chạy dưới tên mới thì thiết lập cũ được chép sang.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::state::{ConvertSettings, FilterKind, EXTEND_SPEC};
 
-const APP_DIR: &str = "peaLLC";
+const APP_DIR: &str = "peaClean";
+const OLD_APP_DIR: &str = "peaLLC";
 const FILE_NAME: &str = "settings.conf";
 
 /// Nơi lưu file thiết lập: thư mục cấu hình chuẩn của hệ điều hành, hoặc `None` nếu không xác định
@@ -41,11 +44,23 @@ fn config_dir() -> Option<PathBuf> {
 /// Nạp thiết lập đã lưu. Trả về thiết lập (mặc định nếu chưa có file) và cho biết có nạp được file
 /// đã lưu hay không.
 pub fn load() -> (ConvertSettings, bool) {
-    let Some(path) = settings_path() else {
-        return (ConvertSettings::new(), false);
-    };
-    match std::fs::read_to_string(&path) {
-        Ok(text) => (decode(&text), true),
+    match config_dir() {
+        Some(config) => load_from(&config),
+        None => (ConvertSettings::new(), false),
+    }
+}
+
+fn load_from(config: &Path) -> (ConvertSettings, bool) {
+    let path = config.join(APP_DIR).join(FILE_NAME);
+    if let Ok(text) = std::fs::read_to_string(&path) {
+        return (decode(&text), true);
+    }
+    match std::fs::read_to_string(config.join(OLD_APP_DIR).join(FILE_NAME)) {
+        Ok(text) => {
+            let settings = decode(&text);
+            save_to(&path, &encode(&settings));
+            (settings, true)
+        }
         Err(_) => (ConvertSettings::new(), false),
     }
 }
@@ -53,23 +68,26 @@ pub fn load() -> (ConvertSettings, bool) {
 /// Ghi thiết lập ra đĩa. Lỗi ghi chỉ được báo ra stderr: mất khả năng ghi nhớ không đáng làm
 /// phiền người dùng.
 pub fn save(text: &str) {
-    let Some(path) = settings_path() else {
-        return;
-    };
+    if let Some(path) = settings_path() {
+        save_to(&path, text);
+    }
+}
+
+fn save_to(path: &Path, text: &str) {
     if let Some(dir) = path.parent() {
         if let Err(error) = std::fs::create_dir_all(dir) {
-            eprintln!("peaLLC: không tạo được thư mục thiết lập {}: {error}", dir.display());
+            eprintln!("peaClean: không tạo được thư mục thiết lập {}: {error}", dir.display());
             return;
         }
     }
-    if let Err(error) = std::fs::write(&path, text) {
-        eprintln!("peaLLC: không ghi được thiết lập {}: {error}", path.display());
+    if let Err(error) = std::fs::write(path, text) {
+        eprintln!("peaClean: không ghi được thiết lập {}: {error}", path.display());
     }
 }
 
 /// Đổi thiết lập thành chữ để lưu.
 pub fn encode(settings: &ConvertSettings) -> String {
-    let mut text = String::from("# peaLLC: thiết lập tự động lưu, có thể sửa tay\n");
+    let mut text = String::from("# peaClean: thiết lập tự động lưu, có thể sửa tay\n");
     text.push_str(&format!("extend_in={:.2}\n", settings.extend_in));
     text.push_str(&format!("extend_out={:.2}\n", settings.extend_out));
 
@@ -168,4 +186,26 @@ fn parse_bool(text: &str) -> Option<bool> {
 fn parse_number(text: &str) -> Option<f64> {
     let value = text.trim().replace(',', ".").parse::<f64>().ok()?;
     value.is_finite().then_some(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_saved_under_the_old_name_are_carried_over() {
+        let config = std::env::temp_dir().join(format!("peaclean_settings_{}", std::process::id()));
+        let old = config.join(OLD_APP_DIR).join(FILE_NAME);
+        save_to(&old, "extend_in=1.50\n");
+
+        let (settings, restored) = load_from(&config);
+        assert!(restored);
+        assert_eq!(settings.extend_in, 1.5);
+        assert!(config.join(APP_DIR).join(FILE_NAME).is_file());
+
+        // Đã có file mới thì không đọc lại file cũ.
+        save_to(&old, "extend_in=3.00\n");
+        assert_eq!(load_from(&config).0.extend_in, 1.5);
+        let _ = std::fs::remove_dir_all(&config);
+    }
 }

@@ -1,10 +1,16 @@
-# peaLLC
+# peaClean
 
-Công cụ desktop hỗ trợ hậu kỳ dựng phim từ DaVinci Resolve, viết bằng Rust và GPUI Kit.
+Dọn source quay sau khi dựng phim, cho nhiều phần mềm dựng. Viết bằng Rust và GPUI Kit.
 Hai việc chính, đều dựa trên các file timeline đã nạp:
 
-1. Xuất file `.llc` cho LosslessCut từ những đoạn footage thực sự được dùng.
-2. Tìm clip quay thừa và chuyển vào khu vực chờ xóa an toàn (`Trash`).
+1. Tìm clip quay không dùng tới và chuyển vào khu vực chờ xóa an toàn (`Trash`).
+2. Xuất file `.llc` cho LosslessCut từ những đoạn footage thực sự được dùng.
+
+| Phần mềm dựng    | File nạp vào peaClean                                              |
+| ---------------- | ------------------------------------------------------------------ |
+| DaVinci Resolve  | File → Export Project (`.drp`), hoặc xuất timeline **FCP 7 XML**   |
+| Adobe Premiere Pro | File → Export → **Final Cut Pro XML** (`.xml`)                   |
+| CapCut           | chưa hỗ trợ                                                        |
 
 **Trạng thái:** giao diện GPUI đã nối với lõi xử lý thật (chuyển từ bản egui): đọc FCP7 XML
 và dự án DaVinci Resolve (`.drp`), ghi `.llc`, duyệt thư mục và chuyển file đều đụng tới đĩa thật, chạy ở luồng nền.
@@ -23,6 +29,9 @@ Lần build đầu mất vài phút vì phải biên dịch GPUI. Cần Rust sta
 - macOS: Xcode bản đầy đủ (GPUI cần trình biên dịch Metal).
 - Linux: các thư viện hệ thống mà GPUI yêu cầu (xem phần cài đặt trong tài liệu GPUI Kit).
 
+File chạy là `peaClean` (`peaClean.exe`). Trên Windows, `build.rs` nhúng icon `assets/peaClean.ico`
+và thông tin phiên bản vào file chạy. Thiết lập lưu dưới tên cũ (peaLLC) được tự chép sang.
+
 `gpui-kit` được ghim đúng `=0.13.0` trong `Cargo.toml`. Thư viện này chưa 1.0 nên mỗi
 bản 0.x có thể đổi API; chỉ nâng phiên bản khi sẵn sàng sửa code theo.
 
@@ -32,9 +41,8 @@ Cửa sổ mặc định 960x640 (nhỏ nhất 900x600); bố cục được că
 
 Thử ngay:
 
-1. Trong DaVinci Resolve xuất timeline dạng **FCP 7 XML** (`.xml`), hoặc xuất cả dự án
-   (File → Export Project, `.drp`), rồi kéo file vào cửa sổ hoặc bấm "Chọn file…". `.fcpxml`
-   hiện chưa đọc được (sẽ báo lý do ngay trên dòng file).
+1. Xuất timeline từ phần mềm dựng (xem bảng trên), rồi kéo file vào cửa sổ hoặc bấm "Chọn file…".
+   `.fcpxml` (Final Cut Pro X) hiện chưa đọc được (sẽ báo lý do ngay trên dòng file).
 2. Sang trang Chuyển đổi LLC, đổi khoảng an toàn, bật vài bộ lọc, chọn thư mục xuất, **đóng ứng
    dụng rồi mở lại**: thiết lập được khôi phục, còn danh sách timeline và thư mục thì bắt đầu trống.
 3. Trang Chuyển đổi LLC: tab Xem trước (danh sách ảo hóa) cập nhật theo tùy chọn, bấm Chuyển
@@ -61,6 +69,9 @@ Cách tính đoạn dùng:
 
 Đường XML tính cùng cách cho transition và clip phát ngược: Resolve ghi `<in>` từ đầu transition
 nhưng `<out>` chỉ đủ độ dài giữa hai điểm cắt, nên đoạn được kéo dài theo `<transitionitem>`.
+Clip đổi tốc độ không có đường cong (kiểu Premiere, chuẩn FCP7) được quy `<in>`/`<out>` từ khung đã
+đổi tốc độ về khung gốc; không khớp thì lấy cả file và cảnh báo. Chưa kiểm chứng bằng file xuất từ
+Premiere thật.
 
 Định dạng `.drp` không có tài liệu chính thức; bộ đọc (`engine/drp/`) dịch ngược từ dự án của
 Resolve 21.2. Chưa kiểm chứng bằng dữ liệu thật: compound clip, multicam, subclip, đường cong tốc
@@ -83,7 +94,7 @@ Không có nút "tính" nào phải bấm: nút chính của mỗi trang chỉ �
   chuyển đổi thì thanh dưới cùng báo rằng file `.llc` trên đĩa chưa khớp.
 - Trang Dọn dẹp tự quét khi timeline, thư mục, chế độ, "Gồm thư mục con" hay ô chọn timeline đổi.
   Clip đã bỏ tick vẫn được bỏ tick sau khi quét lại.
-- File timeline được ghi đè (xuất lại từ Resolve) được đọc lại sau vài giây, giữ các timeline bạn đã
+- File timeline được ghi đè (xuất lại từ phần mềm dựng) được đọc lại sau vài giây, giữ các timeline bạn đã
   chọn. Bản mới không đọc được thì giữ bản cũ và cảnh báo.
 - Quay lại cửa sổ (hoặc F5): kiểm tra lại file media còn đó không, tìm lại footage và quét ngầm;
   danh sách chỉ đổi khi có khác biệt, và không đổi khi đang xác nhận di chuyển.
@@ -104,13 +115,15 @@ Bước "Xác nhận di chuyển" cố ý không có phím tắt: phải bấm c
 ## Thiết lập được ghi nhớ
 
 Khoảng an toàn, bật/tắt và giá trị của 4 bộ lọc, tùy chọn lưu cạnh file gốc và thư mục xuất được lưu
-vào file chữ `peaLLC/settings.conf` trong thư mục cấu hình của hệ điều hành
+vào file chữ `peaClean/settings.conf` trong thư mục cấu hình của hệ điều hành
 (`%APPDATA%` trên Windows, `~/Library/Application Support` trên macOS, `~/.config` trên Linux).
 Danh sách file timeline và thư mục footage không được lưu. Xóa file này để về mặc định.
 
 ## Cấu trúc
 
 ```text
+assets/             icon (`.ico` cho file chạy Windows, `.svg` cho logo trong app)
+build.rs            Windows: nhúng icon và thông tin phiên bản vào peaClean.exe
 src/
 ├─ main.rs          khởi động: application, assets, theme, phím tắt, cửa sổ 960x640
 ├─ app.rs           AppRoot: giữ state, dispatch sự kiện, hộp thoại, chạy việc nền, bố cục

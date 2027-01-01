@@ -52,7 +52,7 @@ fn brand(state: &AppState, p: &Palette) -> impl IntoElement {
         .gap(px(10.))
         .border_b_1()
         .border_color(p.border)
-        .child(widgets::pea_logo(p))
+        .child(widgets::app_logo(32.))
         .child(
             v_flex()
                 .flex_1()
@@ -65,7 +65,7 @@ fn brand(state: &AppState, p: &Palette) -> impl IntoElement {
                             div()
                                 .text_size(px(14.))
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .child("peaLLC"),
+                                .child("peaClean"),
                         )
                         .child(
                             div()
@@ -80,7 +80,7 @@ fn brand(state: &AppState, p: &Palette) -> impl IntoElement {
                         .truncate()
                         .text_size(px(11.))
                         .text_color(p.text_muted)
-                        .child("Hậu kỳ cho DaVinci Resolve"),
+                        .child("Dọn source quay cho dựng phim"),
                 ),
         )
         .when(state.mock_mode, |this| {
@@ -184,7 +184,7 @@ fn dropzone(p: &Palette, cx: &mut Context<AppRoot>) -> impl IntoElement {
                     .text_center()
                     .text_size(px(12.))
                     .text_color(p.text_muted)
-                    .child("Hỗ trợ .xml, .fcpxml, .drp"),
+                    .child("XML (Premiere, Resolve) hoặc .drp"),
             )
             .child(
                 div().mt(px(6.)).child(

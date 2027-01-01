@@ -1,6 +1,6 @@
 //! Bảng màu "Graphite & Pea" và cách áp nó vào chủ đề của GPUI Kit.
 //!
-//! - `Palette` là nơi DUY NHẤT định nghĩa màu của peaLLC. Code giao diện đọc trực tiếp
+//! - `Palette` là nơi DUY NHẤT định nghĩa màu của peaClean. Code giao diện đọc trực tiếp
 //!   `Palette::dark()`.
 //! - `install()` đẩy cùng bảng màu đó vào `Theme` của GPUI Kit, để các component có sẵn
 //!   (Button, Input, Switch... ở các chặng sau) tự khớp với giao diện của app.

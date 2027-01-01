@@ -67,7 +67,7 @@ struct Scratch(PathBuf);
 
 impl Scratch {
     fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("peallc_flow_{}_{name}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("peaclean_flow_{}_{name}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("tạo thư mục tạm");
         Self(dir)

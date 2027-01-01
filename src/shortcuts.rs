@@ -19,7 +19,7 @@ use crate::events::UiEvent;
 use crate::state::{AppState, Page, ScanRun};
 
 actions!(
-    peallc,
+    peaclean,
     [
         ShowConvertPage,
         ShowCleanupPage,

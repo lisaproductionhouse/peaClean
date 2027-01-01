@@ -1,4 +1,4 @@
-//! DỮ LIỆU HIỂN THỊ (view-model) của peaLLC.
+//! DỮ LIỆU HIỂN THỊ (view-model) của peaClean.
 //!
 //! Module này là Rust thuần: không import GPUI, không đọc đĩa. Giao diện chỉ *đọc*
 //! các struct ở đây; mọi thay đổi đi qua `Controller` (xem `controller.rs`).
@@ -107,7 +107,7 @@ pub struct SequenceFacts {
     pub notes: Vec<LogLine>,
 }
 
-/// Dấu của một file trên đĩa, để biết nó vừa được ghi lại (ví dụ xuất lại từ Resolve).
+/// Dấu của một file trên đĩa, để biết nó vừa được ghi lại (ví dụ xuất lại từ phần mềm dựng).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FileStamp {
     pub modified: Option<SystemTime>,

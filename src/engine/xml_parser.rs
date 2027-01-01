@@ -359,6 +359,45 @@ fn value_at(curve: &[(f64, f64)], when: f64) -> Option<f64> {
     Some(last.1)
 }
 
+/// Các giá trị mà đường cong đi qua từ `from` tới `to`.
+fn curve_values(curve: &[(f64, f64)], from: f64, to: f64) -> Vec<f64> {
+    let inside = curve
+        .iter()
+        .filter(|(when, _)| from < *when && *when < to)
+        .map(|(_, value)| *value);
+    value_at(curve, from)
+        .into_iter()
+        .chain(value_at(curve, to))
+        .chain(inside)
+        .collect()
+}
+
+fn bounds(values: impl IntoIterator<Item = f64>) -> (f64, f64) {
+    values
+        .into_iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), value| {
+            (low.min(value), high.max(value))
+        })
+}
+
+/// Đoạn khung gốc (tính xuôi) của clip đổi tốc độ không có đường cong. FCP7 và Premiere ghi
+/// `<in>`/`<out>` theo khung ĐÃ đổi tốc độ; vài bộ xuất ghi luôn khung gốc. Phân biệt bằng độ dài
+/// trên timeline; không khớp kiểu nào thì `None`.
+fn retimed_range(
+    in_frames: f64,
+    out_frames: f64,
+    shown_out: f64,
+    rate: f64,
+    length: Option<f64>,
+) -> Option<(f64, f64)> {
+    let used = out_frames - in_frames;
+    let near = |expected: f64| (used - expected).abs() <= rate.max(2.0);
+    match length {
+        Some(length) if !near(length) => near(length * rate).then_some((in_frames, shown_out)),
+        _ => Some((in_frames * rate, shown_out * rate)),
+    }
+}
+
 /// Số khung (của sequence) mà clip hiện trên màn hình khi nó nối với transition. Phía có
 /// transition thì `<start>`/`<end>` là -1 và mốc thật nằm ở `<transitionitem>` kề bên. Resolve ghi
 /// `<in>` tính từ đầu transition nhưng `<out> - <in>` chỉ bằng độ dài giữa hai điểm cắt, nên dùng
@@ -490,6 +529,15 @@ fn extract_clip(
         out_frames.max(in_frames + frames * clip_fps / sequence_fps)
     });
 
+    // Độ dài clip trên timeline (theo khung của clip), để biết `<out> - <in>` đếm theo khung nào.
+    let timeline_length = visible
+        .or_else(|| {
+            let start = read_f64_child(clip_node, "start")?;
+            let end = read_f64_child(clip_node, "end")?;
+            (start >= 0.0 && end > start).then_some(end - start)
+        })
+        .map(|frames| frames * clip_fps / sequence_fps);
+
     // seconds = frames / fps (fps của clipitem, xem giải thích ở trên).
     // NGOẠI LỆ: clip có Time Remap -> dùng điểm neo tốc độ thật thay vì
     // <in>/<out> gốc (xem `find_timeremap`).
@@ -504,46 +552,54 @@ fn extract_clip(
             if visible.is_some() {
                 // Đi theo đường cong ra hết phần hiện trong transition.
                 let (from, to) = (in_frames.min(anchor_in.0), shown_out.max(anchor_out.0));
-                values.extend(value_at(&curve, from));
-                values.extend(value_at(&curve, to));
-                values.extend(
-                    curve
-                        .iter()
-                        .filter(|(when, _)| from < *when && *when < to)
-                        .map(|(_, value)| *value),
-                );
+                values.extend(curve_values(&curve, from, to));
             }
-            let low = values.iter().copied().fold(f64::INFINITY, f64::min);
-            let high = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            let (low, high) = bounds(values);
             (low / clip_fps, high / clip_fps)
         }
-        // Phát ngược không kèm graphdict: `<in>`/`<out>` tính trên file đã lật, nên khung `x`
-        // ứng với khung `tổng - 1 - x` của file gốc.
+        // Đường cong không đánh dấu điểm neo (một số bộ xuất): đi theo nó từ `<in>` tới `<out>`.
+        Some(TimeRemap { curve, .. }) if curve.len() >= 2 => {
+            notes.time_remap.push(effective_name.clone());
+            let (low, high) = bounds(curve_values(&curve, in_frames, shown_out));
+            (low / clip_fps, high / clip_fps)
+        }
+        // Đổi tốc độ hoặc phát ngược mà không có đường cong (Premiere, chuẩn FCP7).
         Some(TimeRemap {
-            reversed: true,
-            speed,
-            ..
-        }) => match info.duration_seconds {
-            Some(total) if (speed.abs() - 100.0).abs() < 0.5 => {
-                notes.time_remap.push(effective_name.clone());
-                let frames = total * clip_fps;
-                (
-                    (frames - 1.0 - shown_out).max(0.0) / clip_fps,
-                    (frames - in_frames) / clip_fps,
-                )
+            reversed, speed, ..
+        }) if reversed || (speed.abs() - 100.0).abs() >= 0.5 => {
+            let rate = if (speed.abs() - 100.0).abs() < 0.5 {
+                1.0
+            } else {
+                speed.abs() / 100.0
+            };
+            let range = retimed_range(in_frames, out_frames, shown_out, rate, timeline_length);
+            let total = info.duration_seconds.map(|seconds| seconds * clip_fps);
+            match (range, total) {
+                (Some((first, last)), _) if !reversed => {
+                    notes.time_remap.push(effective_name.clone());
+                    (first / clip_fps, last / clip_fps)
+                }
+                // Phát ngược: khung đếm từ cuối file, khung `x` là khung `tổng - 1 - x`.
+                (Some((first, last)), Some(total)) => {
+                    notes.time_remap.push(effective_name.clone());
+                    (
+                        (total - 1.0 - last).max(0.0) / clip_fps,
+                        (total - first) / clip_fps,
+                    )
+                }
+                (_, Some(total)) => {
+                    notes.warnings.push(format!(
+                        "Không tính được đoạn dùng của clip đổi tốc độ '{effective_name}': lấy cả file"
+                    ));
+                    (0.0, total / clip_fps)
+                }
+                (_, None) => {
+                    return Err(format!(
+                        "Không tính được đoạn dùng của clip đổi tốc độ '{effective_name}'."
+                    ));
+                }
             }
-            Some(total) => {
-                notes.warnings.push(format!(
-                    "Không tính được đoạn dùng của clip phát ngược '{effective_name}': lấy cả file"
-                ));
-                (0.0, total)
-            }
-            None => {
-                return Err(format!(
-                    "Không tính được đoạn dùng của clip phát ngược '{effective_name}'."
-                ));
-            }
-        },
+        }
         _ => (in_frames / clip_fps, shown_out / clip_fps),
     };
 
@@ -1267,10 +1323,39 @@ mod tests {
         assert_eq!(found, [(849.0 / 25.0, 36.0)]);
         assert!(warnings.is_empty());
 
-        // Tốc độ khác 100% mà không có graphdict: không đoán, lấy cả file.
+        // 200%: `<in>`/`<out>` đếm theo khung đã đổi tốc độ, tức 200..300 khung gốc đếm từ cuối.
         let (found, warnings) = ranges(&[clip(0, 50, 100, 150, &remap("TRUE", 200, ""))]);
+        assert_eq!(found, [(699.0 / 25.0, 32.0)]);
+        assert!(warnings.is_empty());
+    }
+
+    #[test]
+    fn speed_changes_without_a_curve_follow_the_fcp7_convention() {
+        // Premiere: `<in>`/`<out>` theo khung đã đổi tốc độ (200% => khung gốc 200..300).
+        // Bộ xuất ghi khung gốc (`<out> - <in>` = độ dài x 2) cho cùng kết quả.
+        for (in_frames, out_frames) in [(100, 150), (200, 300)] {
+            let filter = remap("FALSE", 200, "");
+            let (found, warnings) = ranges(&[clip(0, 50, in_frames, out_frames, &filter)]);
+            assert_eq!(found, [(8.0, 12.0)], "<in> = {in_frames}");
+            assert!(warnings.is_empty());
+        }
+        // Không khớp kiểu nào: không đoán, lấy cả file.
+        let (found, warnings) = ranges(&[clip(0, 50, 100, 170, &remap("FALSE", 200, ""))]);
         assert_eq!(found, [(0.0, 40.0)]);
         assert_eq!(warnings.len(), 1);
+    }
+
+    #[test]
+    fn a_curve_without_anchor_flags_is_still_followed() {
+        let graphdict = [
+            keyframe(0, "0", None),
+            keyframe(50, "100", None),
+            keyframe(100, "300", None),
+        ]
+        .concat();
+        let filter = remap("FALSE", 300, &graphdict);
+        let (found, _) = ranges(&[clip(0, 50, 40, 90, &filter)]);
+        assert_eq!(found, [(3.2, 10.4)]);
     }
 
     #[test]

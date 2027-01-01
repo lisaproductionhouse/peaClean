@@ -112,7 +112,7 @@ mod tests {
 
     #[test]
     fn write_and_detect_overwrite() {
-        let dir = std::env::temp_dir().join(format!("peallc_llc_test_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("peaclean_llc_test_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("Sample-proj.llc");
@@ -125,7 +125,7 @@ mod tests {
 
     #[test]
     fn does_not_build_a_missing_directory_tree() {
-        let dir = std::env::temp_dir().join(format!("peallc_llc_tree_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("peaclean_llc_tree_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let path = dir.join("unplugged/drive/a-proj.llc");
 

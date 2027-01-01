@@ -1,4 +1,4 @@
-//! peaLLC: điểm khởi động ứng dụng.
+//! peaClean: điểm khởi động ứng dụng.
 //!
 //! Luồng dữ liệu một chiều:
 //!
@@ -12,6 +12,8 @@
 //!
 //! `engine/` là lõi xử lý (đọc FCP7 XML và dự án `.drp`, ghi .llc, quét thư mục, di chuyển file), Rust thuần.
 
+// Tên file chạy là "peaClean" (xem Cargo.toml) nên tên crate không theo kiểu snake_case.
+#![allow(non_snake_case)]
 // Ẩn cửa sổ console trên Windows khi build ở chế độ release (vẫn hiện ở debug để xem log).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -48,7 +50,7 @@ fn main() {
         .run(|cx| {
             // Bắt buộc gọi trước khi dùng bất kỳ component nào.
             gpui_kit::init(cx);
-            // Chủ đề tối riêng của peaLLC (xem theme.rs).
+            // Chủ đề tối riêng của peaClean (xem theme.rs).
             theme::install(cx);
             // Phím tắt toàn ứng dụng (xem shortcuts.rs).
             shortcuts::bind_keys(cx);
@@ -57,10 +59,12 @@ fn main() {
             let mut options = WindowOptions::default();
             options.window_bounds = Some(WindowBounds::Windowed(bounds));
             options.window_min_size = Some(size(px(WINDOW_MIN_WIDTH), px(WINDOW_MIN_HEIGHT)));
+            // Linux: tên lớp cửa sổ (Windows lấy icon và tên từ file chạy, xem build.rs).
+            options.app_id = Some("peaClean".into());
 
             // Cửa sổ mở bất đồng bộ: phải detach, nếu không tác vụ bị hủy và sẽ không có cửa sổ nào.
             gpui_kit::open_window(options, cx, |window, cx| {
-                window.set_window_title("peaLLC");
+                window.set_window_title("peaClean");
                 cx.new(|cx| app::AppRoot::new(window, cx))
             })
             .detach_and_log_err(cx);

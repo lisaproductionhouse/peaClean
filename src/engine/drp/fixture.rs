@@ -12,7 +12,7 @@ pub struct Scratch(pub PathBuf);
 
 impl Scratch {
     pub fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("peallc_drp_{}_{name}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("peaclean_drp_{}_{name}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("tạo thư mục tạm");
         Self(dir)

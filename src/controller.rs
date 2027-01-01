@@ -463,7 +463,7 @@ pub fn watch_list(state: &AppState) -> Vec<Watched> {
         .collect()
 }
 
-/// File timeline được ghi lại (ví dụ xuất lại từ Resolve): đọc lại khi thấy cùng một dấu mới hai
+/// File timeline được ghi lại (ví dụ xuất lại từ phần mềm dựng): đọc lại khi thấy cùng một dấu mới hai
 /// lần liên tiếp, để không đọc file đang ghi dở.
 fn reload_changed(
     state: &mut AppState,

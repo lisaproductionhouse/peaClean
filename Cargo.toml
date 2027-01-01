@@ -1,20 +1,29 @@
 [package]
-name = "peallc"
+name = "peaclean"
 version = "0.0.1"
 edition = "2021"
-description = "peaLLC: xuất .llc cho LosslessCut và dọn clip thừa từ timeline DaVinci Resolve"
+description = "peaClean: dọn clip quay không dùng tới và xuất .llc cho LosslessCut, từ timeline Premiere Pro hoặc DaVinci Resolve"
 publish = false
+
+# Tên file chạy giữ đúng chữ hoa: peaClean.exe (tên package phải viết thường).
+[[bin]]
+name = "peaClean"
+path = "src/main.rs"
 
 [dependencies]
 # GPUI Kit gom GPUI + gpui-component + bộ icon mặc định vào một dependency.
 # Ghim đúng phiên bản: GPUI Kit chưa 1.0 nên mỗi bản 0.x có thể đổi API.
 gpui-kit = "=0.13.0"
-# Đọc FCP7 XML do DaVinci Resolve xuất (thuần Rust, chỉ đọc).
+# Đọc FCP7 XML do Premiere Pro, DaVinci Resolve xuất (thuần Rust, chỉ đọc).
 roxmltree = "0.20"
 # Đọc dự án DaVinci Resolve (.drp): file ZIP, trong đó có blob nén zstd (cả hai thuần Rust).
 # Backend deflate (`rust_backend` của flate2) đã có sẵn trong cây phụ thuộc của GPUI.
 ruzstd = "0.9"
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+
+# Windows: nhúng icon và thông tin phiên bản vào peaClean.exe (xem build.rs).
+[build-dependencies]
+embed-resource = "3"
 
 [profile.release]
 lto = "thin"

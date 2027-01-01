@@ -93,7 +93,7 @@ fn move_file(from: &Path, to: &Path) -> Result<(), String> {
 /// bản gốc. Tắt máy giữa chừng thì bản gốc vẫn còn nguyên.
 fn copy_then_remove(from: &Path, to: &Path) -> Result<(), String> {
     let mut partial_name = to.file_name().unwrap_or_default().to_os_string();
-    partial_name.push(".peallc-part");
+    partial_name.push(".peaclean-part");
     let partial = to.with_file_name(partial_name);
 
     let copied = copy_verified(from, &partial)
@@ -151,7 +151,7 @@ mod tests {
     use super::*;
 
     fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("peallc_move_{}_{name}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("peaclean_move_{}_{name}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir

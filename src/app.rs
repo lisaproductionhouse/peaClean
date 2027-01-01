@@ -6,7 +6,7 @@
 //!
 //! ```text
 //! ┌──────────────────────┬─────────────────────────────────────┐
-//! │ peaLLC + phiên bản   │ Không gian làm việc                 │
+//! │ peaClean + phiên bản │ Không gian làm việc                 │
 //! │ [Chuyển đổi][Dọn dẹp]│ (theo trang đang chọn),             │
 //! │ Timeline             │ cao hết cửa sổ                      │
 //! │ (dùng chung)         │                                     │
@@ -35,7 +35,7 @@ use crate::ui::convert::ConvertInputs;
 
 /// Nhịp của bộ đếm thời gian làm các thông báo nổi tự biến mất.
 const TOAST_TICK_MS: u64 = 250;
-/// Nhịp kiểm tra file timeline có được ghi lại không (ví dụ vừa xuất lại từ Resolve).
+/// Nhịp kiểm tra file timeline có được ghi lại không (ví dụ vừa xuất lại từ phần mềm dựng).
 const WATCH_MS: u64 = 2000;
 
 pub struct AppRoot {
@@ -77,7 +77,7 @@ impl AppRoot {
         let (convert_inputs, mut subscriptions) = ConvertInputs::new(&state.convert, window, cx);
         let (cleanup_inputs, cleanup_subscriptions) = CleanupInputs::new(window, cx);
         subscriptions.extend(cleanup_subscriptions);
-        // Quay lại cửa sổ (từ Resolve, Explorer...): kiểm tra lại những gì trên đĩa.
+        // Quay lại cửa sổ (từ phần mềm dựng, Explorer...): kiểm tra lại những gì trên đĩa.
         subscriptions.push(cx.observe_window_activation(window, |root, window, cx| {
             if window.is_window_active() {
                 root.dispatch(UiEvent::Refresh, cx);

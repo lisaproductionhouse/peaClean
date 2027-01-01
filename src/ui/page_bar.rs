@@ -1,4 +1,4 @@
-//! THANH CHUYỂN TRANG: hai nút trang đặt ở đầu cột trái, ngay dưới logo peaLLC.
+//! THANH CHUYỂN TRANG: hai nút trang đặt ở đầu cột trái, ngay dưới logo peaClean.
 //!
 //! Trang "Chuyển đổi LLC" có thêm huy hiệu phễu + số khi đang bật bộ lọc loại trừ, để người
 //! dùng luôn thấy bộ lọc đang ảnh hưởng đến số file xuất ra, kể cả khi đang ở trang khác.
