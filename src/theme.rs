@@ -11,6 +11,7 @@
 use gpui_kit::component::theme::{Theme, ThemeMode};
 use gpui_kit::{px, rgb, rgba, App, Hsla};
 
+use crate::engine::project::ProjectKind;
 use crate::state::Tone;
 
 #[derive(Clone, Copy)]
@@ -60,6 +61,18 @@ pub struct Palette {
 }
 
 impl Palette {
+    /// Màu nhận diện từng loại dự án (chữ, nền nhạt), tách khỏi màu trạng thái.
+    pub fn project_colors(&self, kind: ProjectKind) -> (Hsla, Hsla) {
+        let color: u32 = match kind {
+            ProjectKind::CapCut => 0x5FD0D6,
+            ProjectKind::Resolve => 0x7FB4E8,
+            ProjectKind::Premiere => 0xB7A2EE,
+            ProjectKind::Xml => 0xC5CCD6,
+            ProjectKind::Other => 0x9AA3AF,
+        };
+        (rgb(color).into(), rgba(color << 8 | 0x24).into())
+    }
+
     pub fn dark() -> Self {
         let solid = |hex: u32| -> Hsla { rgb(hex).into() };
         let alpha = |hex: u32| -> Hsla { rgba(hex).into() };

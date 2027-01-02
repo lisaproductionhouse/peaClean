@@ -13,9 +13,10 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::app::AppRoot;
+use crate::engine::project::{self, ProjectKind};
 use crate::events::UiEvent;
 use crate::state::{
-    AppState, SequenceFacts, TimelineEntry, TimelineId, TimelineStatus, APP_VERSION,
+    AppState, ProjectPart, SequenceFacts, TimelineEntry, TimelineStatus, APP_VERSION,
 };
 use crate::theme::Palette;
 use crate::ui::icons::{icon, Glyph};
@@ -177,14 +178,18 @@ fn dropzone(p: &Palette, cx: &mut Context<AppRoot>) -> impl IntoElement {
                     .mt(px(2.))
                     .text_size(px(13.))
                     .font_weight(FontWeight::MEDIUM)
-                    .child("Thả file timeline vào cửa sổ"),
+                    .child("Thả file dự án vào cửa sổ"),
             )
             .child(
-                div()
-                    .text_center()
-                    .text_size(px(12.))
-                    .text_color(p.text_muted)
-                    .child("XML (Premiere, Resolve) hoặc .drp"),
+                h_flex().mt(px(2.)).gap(px(4.)).justify_center().children(
+                    [
+                        (ProjectKind::CapCut, "CapCut"),
+                        (ProjectKind::Resolve, ".drp"),
+                        (ProjectKind::Premiere, ".prproj"),
+                        (ProjectKind::Xml, ".xml"),
+                    ]
+                    .map(|(kind, text)| format_chip(kind, text, p)),
+                ),
             )
             .child(
                 div().mt(px(6.)).child(
@@ -198,6 +203,34 @@ fn dropzone(p: &Palette, cx: &mut Context<AppRoot>) -> impl IntoElement {
             )
             .child(ruler(p.border_strong)),
     )
+}
+
+/// Một loại file nhận được, cùng icon và màu với dòng file trong danh sách.
+fn format_chip(kind: ProjectKind, text: &'static str, p: &Palette) -> impl IntoElement {
+    let (color, wash) = p.project_colors(kind);
+    let (glyph, _) = kind_style(kind);
+    h_flex()
+        .flex_none()
+        .gap(px(3.))
+        .px(px(5.))
+        .py(px(1.))
+        .rounded(px(5.))
+        .bg(wash)
+        .text_size(px(11.))
+        .text_color(color)
+        .child(icon(glyph).size(px(11.)).text_color(color))
+        .child(text)
+}
+
+/// Icon và tên của từng loại dự án (hình và chữ chung, không dùng logo của hãng).
+fn kind_style(kind: ProjectKind) -> (Glyph, &'static str) {
+    match kind {
+        ProjectKind::CapCut => (Glyph::Smartphone, "CapCut"),
+        ProjectKind::Resolve => (Glyph::Sliders, "Resolve"),
+        ProjectKind::Premiere => (Glyph::Clapperboard, "Premiere"),
+        ProjectKind::Xml => (Glyph::FileCode, "XML"),
+        ProjectKind::Other => (Glyph::FileX, ""),
+    }
 }
 
 /// Dải vạch chia như thước timecode ở mép dưới khung thả file.
@@ -225,9 +258,13 @@ fn timeline_list(state: &AppState, p: &Palette, cx: &mut Context<AppRoot>) -> im
     let mut rows: Vec<AnyElement> = Vec::new();
     for (index, entry) in state.timelines.iter().enumerate() {
         rows.push(timeline_row(index, entry, p, cx).into_any_element());
+        for part in &entry.parts {
+            rows.push(part_row(entry.kind, part, p).into_any_element());
+        }
         if entry.sequences.len() > 1 {
             for (position, sequence) in entry.sequences.iter().enumerate() {
-                rows.push(sequence_row(entry.id, position, sequence, p, cx).into_any_element());
+                let row = sequence_row(entry, position, sequence, p, cx);
+                rows.push(row.into_any_element());
             }
         }
     }
@@ -259,12 +296,26 @@ fn timeline_row(
     p: &Palette,
     cx: &mut Context<AppRoot>,
 ) -> impl IntoElement {
+    let (glyph, label) = kind_style(entry.kind);
+    let (color, wash) = p.project_colors(entry.kind);
+    let label = match entry.kind {
+        ProjectKind::Other => project::extension(&entry.path).to_uppercase(),
+        _ => label.to_string(),
+    };
+    // Lỗi phải nổi hơn nhận diện loại: ô icon chuyển sang màu cảnh báo.
     let (glyph, tile_fg, tile_bg, sub_text, sub_color) = match &entry.status {
         TimelineStatus::Valid { clip_count } => (
-            Glyph::FileCode,
-            p.accent,
-            p.accent_wash,
+            glyph,
+            color,
+            wash,
             format!("{clip_count} clip hợp lệ"),
+            p.text_muted,
+        ),
+        TimelineStatus::Unread => (
+            glyph,
+            color,
+            wash,
+            "Chờ đặc tả để đọc".to_string(),
             p.text_muted,
         ),
         TimelineStatus::Warning { reason } => (
@@ -275,7 +326,7 @@ fn timeline_row(
             p.warning,
         ),
         TimelineStatus::Reading => (
-            Glyph::FileCode,
+            glyph,
             p.text_muted,
             p.raised,
             "Đang đọc…".to_string(),
@@ -321,7 +372,7 @@ fn timeline_row(
                         .child(sub_text),
                 ),
         )
-        .child(widgets::badge(entry.kind.clone(), p.text_muted, p.raised))
+        .child(widgets::badge(label, color, wash))
         .child(
             Button::new(("timeline-remove", index))
                 .ghost()
@@ -332,15 +383,48 @@ fn timeline_row(
         )
 }
 
-/// Một timeline trong dự án `.drp`: bấm cả hàng để tính hoặc bỏ. Thụt vào một chút so với dòng file
-/// và có nhãn "TL" để phân biệt với file đã nạp.
+/// Một file thành phần của dự án CapCut: có trong thư mục hay không.
+fn part_row(kind: ProjectKind, part: &ProjectPart, p: &Palette) -> impl IntoElement {
+    let (color, _) = p.project_colors(kind);
+    let (glyph, glyph_color, text, text_color) = if part.found {
+        (Glyph::Check, color, part.name.to_string(), p.text_muted)
+    } else {
+        (
+            Glyph::Close,
+            p.warning,
+            format!("{} (không có)", part.name),
+            p.warning,
+        )
+    };
+    h_flex()
+        .flex_none()
+        .w_full()
+        .gap(px(6.))
+        .pl(px(20.))
+        .pr(px(10.))
+        .py(px(1.))
+        .child(icon(glyph).size(px(11.)).text_color(glyph_color))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_size(px(11.5))
+                .text_color(text_color)
+                .child(text),
+        )
+}
+
+/// Một timeline bên trong file: bấm cả hàng để tính hoặc bỏ. Thụt vào một chút so với dòng file,
+/// nhãn "TL" cùng màu với loại file.
 fn sequence_row(
-    id: TimelineId,
+    entry: &TimelineEntry,
     position: usize,
     sequence: &SequenceFacts,
     p: &Palette,
     cx: &mut Context<AppRoot>,
 ) -> impl IntoElement {
+    let id = entry.id;
+    let (tag_fg, tag_bg) = p.project_colors(entry.kind);
     let hover_bg = p.hover;
     let name_color = if sequence.included {
         p.text
@@ -372,10 +456,10 @@ fn sequence_row(
                 .flex_none()
                 .px(px(4.))
                 .rounded(px(4.))
-                .bg(p.raised)
+                .bg(tag_bg)
                 .text_size(px(10.))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(p.text_muted)
+                .text_color(tag_fg)
                 .child("TL"),
         )
         .child(

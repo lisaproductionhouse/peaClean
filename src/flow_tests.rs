@@ -740,3 +740,114 @@ fn a_finished_conversion_is_flagged_once_things_change() {
     assert!(!app.state.timelines[0].sequences[0].clips[0].source_found);
     assert!(app.state.convert_outdated);
 }
+
+// ---------------------------------------------------------------------------
+// Dự án CapCut, Premiere
+// ---------------------------------------------------------------------------
+
+/// Thư mục dự án CapCut `capcut/0101` với các file được nêu.
+fn capcut_project(scratch: &Scratch, files: &[&str]) -> PathBuf {
+    for name in files {
+        scratch.file(&format!("capcut/0101/{name}"), "{}");
+    }
+    scratch.0.join("capcut/0101")
+}
+
+fn part_names_found(app: &App) -> Vec<(&'static str, bool)> {
+    let parts = app.state.timelines[0].parts.iter();
+    parts.map(|part| (part.name, part.found)).collect()
+}
+
+#[test]
+fn either_capcut_file_brings_in_the_whole_project() {
+    let scratch = Scratch::new("capcut");
+    let dir = capcut_project(&scratch, &["draft_content.json", "draft_meta_info.json"]);
+    let content = dir.join("draft_content.json");
+    let meta = dir.join("draft_meta_info.json");
+    let both = [("draft_content.json", true), ("draft_meta_info.json", true)];
+
+    let mut app = App::new();
+    app.send(UiEvent::DropPaths(vec![meta.clone()]));
+    assert_eq!(app.state.timelines.len(), 1);
+    let entry = &app.state.timelines[0];
+    assert_eq!(
+        (entry.path.clone(), entry.file_name.as_str()),
+        (content.clone(), "0101")
+    );
+    assert_eq!(entry.status, TimelineStatus::Unread);
+    assert_eq!(part_names_found(&app), both);
+
+    // File còn lại là cùng một dự án.
+    app.send(UiEvent::DropPaths(vec![content.clone()]));
+    assert_eq!(app.state.timelines.len(), 1);
+
+    // Thả cả hai một lúc cũng chỉ một dự án.
+    let mut app = App::new();
+    app.send(UiEvent::DropPaths(vec![content, meta]));
+    assert_eq!(app.state.timelines.len(), 1);
+
+    // Thả cả thư mục dự án ở trang Dọn dẹp: là dự án, không phải thư mục footage.
+    let mut app = App::new();
+    app.send(UiEvent::DropPaths(vec![dir]));
+    assert_eq!(app.state.timelines[0].file_name, "0101");
+    assert!(app.state.folders.is_empty());
+}
+
+#[test]
+fn a_missing_capcut_file_is_shown_and_picked_up_later() {
+    let scratch = Scratch::new("capcut_half");
+    let dir = capcut_project(&scratch, &["draft_content.json"]);
+    let mut app = App::new();
+    app.send(UiEvent::DropPaths(vec![dir.join("draft_content.json")]));
+    assert_eq!(app.state.timelines[0].status, TimelineStatus::Unread);
+    assert_eq!(part_names_found(&app)[1], ("draft_meta_info.json", false));
+
+    // Chép file còn thiếu vào: app tự thấy.
+    capcut_project(&scratch, &["draft_meta_info.json"]);
+    app.watch();
+    app.watch();
+    assert_eq!(part_names_found(&app)[1], ("draft_meta_info.json", true));
+
+    // Chỉ có meta thì chưa đủ để đọc dự án.
+    let scratch = Scratch::new("capcut_meta");
+    let dir = capcut_project(&scratch, &["draft_meta_info.json"]);
+    let mut app = App::new();
+    app.send(UiEvent::DropPaths(vec![dir.join("draft_meta_info.json")]));
+    assert_eq!(
+        app.state.timelines[0].status,
+        TimelineStatus::Warning {
+            reason: "Thiếu draft_content.json trong thư mục dự án".to_string()
+        }
+    );
+}
+
+#[test]
+fn unread_projects_block_moving_until_removed() {
+    let scratch = Scratch::new("unread");
+    let used = scratch.file("footage/A.mp4", "video");
+    scratch.file("footage/B.mp4", "video");
+    let xml = scratch.file("a.xml", &timeline_xml(&[(&used, 0, 25)]));
+    let premiere = scratch.file("film.prproj", "dự án Premiere");
+    let other = scratch.file("settings.json", "{}");
+
+    let mut app = App::new();
+    app.send(UiEvent::DropPaths(vec![xml, premiere, other]));
+    assert_eq!(app.state.timelines[1].status, TimelineStatus::Unread);
+    assert_eq!(
+        app.state.timelines[2].status,
+        TimelineStatus::Warning {
+            reason: "Không phải file dự án CapCut (cần draft_content.json)".to_string()
+        }
+    );
+
+    // Vẫn quét để xem trước, nhưng không cho di chuyển khi còn dự án chưa đọc được.
+    assert_eq!(unused_names(&app), ["B.mp4"]);
+    assert_eq!(crate::cleanup::unread_projects(&app.state), 1);
+    assert!(crate::cleanup::move_blocker(&app.state).is_some());
+    app.send(UiEvent::RequestMove);
+    assert!(!app.state.review.confirming);
+
+    let premiere_id = app.state.timelines[1].id;
+    app.send(UiEvent::RemoveTimeline(premiere_id));
+    assert_eq!(crate::cleanup::move_blocker(&app.state), None);
+}

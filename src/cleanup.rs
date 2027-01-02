@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 use crate::backend::MoveOutcome;
+use crate::engine::project::ProjectKind;
 use crate::engine::scan::is_footage;
 use crate::paths;
 use crate::state::{
@@ -183,6 +184,9 @@ pub fn blocker(state: &AppState) -> Option<&'static str> {
         return Some("Đang đọc timeline, vui lòng đợi");
     }
     if state.summary().valid == 0 {
+        if unread_projects(state) > 0 {
+            return Some("Dự án CapCut/Premiere chưa đọc được nội dung (chờ đặc tả)");
+        }
         return Some("Chưa có timeline hợp lệ để đối chiếu");
     }
     match state.folder_mode {
@@ -307,6 +311,10 @@ pub fn move_blocker(state: &AppState) -> Option<&'static str> {
     if state.move_run.is_running() {
         return Some("Đang di chuyển file");
     }
+    // Chưa đọc được dự án thì mọi file của nó đều trông như chưa dùng: không cho chuyển.
+    if unread_projects(state) > 0 {
+        return Some("Còn dự án chưa đọc được: chưa cho di chuyển");
+    }
     // Đã bấm quét lại: danh sách cũ sắp được thay, chưa cho chuyển.
     if state.auto.scan_after {
         return Some("Đang tìm file footage…");
@@ -328,7 +336,16 @@ pub fn unreadable_timelines(state: &AppState) -> usize {
         .timelines
         .iter()
         .filter(|entry| matches!(entry.status, TimelineStatus::Warning { .. }))
-        .filter(|entry| matches!(entry.kind.as_str(), "XML" | "FCPXML" | "DRP"))
+        .filter(|entry| entry.kind != ProjectKind::Other)
+        .count()
+}
+
+/// Số dự án đã nhận diện nhưng chưa đọc được nội dung (chờ đặc tả).
+pub fn unread_projects(state: &AppState) -> usize {
+    state
+        .timelines
+        .iter()
+        .filter(|entry| entry.status == TimelineStatus::Unread)
         .count()
 }
 

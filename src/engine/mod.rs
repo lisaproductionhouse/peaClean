@@ -9,6 +9,7 @@ pub mod locate;
 pub mod models;
 pub mod mover;
 pub mod pathurl;
+pub mod project;
 pub mod scan;
 pub mod timeline;
 pub mod xml_parser;

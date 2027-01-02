@@ -6,11 +6,16 @@ Hai việc chính, đều dựa trên các file timeline đã nạp:
 1. Tìm clip quay không dùng tới và chuyển vào khu vực chờ xóa an toàn (`Trash`).
 2. Xuất file `.llc` cho LosslessCut từ những đoạn footage thực sự được dùng.
 
-| Phần mềm dựng    | File nạp vào peaClean                                              |
-| ---------------- | ------------------------------------------------------------------ |
-| DaVinci Resolve  | File → Export Project (`.drp`), hoặc xuất timeline **FCP 7 XML**   |
-| Adobe Premiere Pro | File → Export → **Final Cut Pro XML** (`.xml`)                   |
-| CapCut           | chưa hỗ trợ                                                        |
+| Phần mềm dựng      | File nạp vào peaClean                                   | Tình trạng      |
+| ------------------ | ------------------------------------------------------- | --------------- |
+| CapCut             | `draft_content.json` + `draft_meta_info.json`           | nhận diện, chờ đặc tả để đọc |
+| DaVinci Resolve    | File → Export Project (`.drp`), hoặc **FCP 7 XML**      | đọc được        |
+| Adobe Premiere Pro | `.prproj`                                               | nhận diện, chờ đặc tả để đọc |
+| Adobe Premiere Pro | File → Export → **Final Cut Pro XML** (`.xml`)          | đọc được        |
+
+Với CapCut, thả một trong hai file (hoặc cả thư mục dự án): app tự lấy file còn lại trong cùng
+thư mục. Khi còn dự án chưa đọc được nội dung, trang Dọn dẹp vẫn quét để xem trước nhưng không cho
+di chuyển file, vì footage của dự án đó sẽ trông như chưa dùng.
 
 **Trạng thái:** giao diện GPUI đã nối với lõi xử lý thật (chuyển từ bản egui): đọc FCP7 XML
 và dự án DaVinci Resolve (`.drp`), ghi `.llc`, duyệt thư mục và chuyển file đều đụng tới đĩa thật, chạy ở luồng nền.

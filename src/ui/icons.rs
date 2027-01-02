@@ -21,6 +21,10 @@ pub enum Glyph {
     Search,
     Plus,
     Check,
+    /// Biểu tượng riêng của từng loại dự án (hình chung, không phải logo của hãng).
+    Smartphone,
+    Sliders,
+    Clapperboard,
 }
 
 macro_rules! lucide {
@@ -36,6 +40,20 @@ macro_rules! lucide {
 impl Glyph {
     fn svg(self) -> &'static str {
         match self {
+            Glyph::Smartphone => lucide!(
+                r#"<rect width="14" height="20" x="5" y="2" rx="2" ry="2"/>"#,
+                r#"<path d="M12 18h.01"/>"#,
+            ),
+            Glyph::Sliders => lucide!(
+                r#"<path d="M4 21v-7"/><path d="M4 10V3"/><path d="M12 21v-9"/>"#,
+                r#"<path d="M12 8V3"/><path d="M20 21v-5"/><path d="M20 12V3"/>"#,
+                r#"<path d="M2 14h4"/><path d="M10 8h4"/><path d="M18 16h4"/>"#,
+            ),
+            Glyph::Clapperboard => lucide!(
+                r#"<path d="M20.2 6 3 11l-.9-2.4c-.3-1.1.3-2.2 1.3-2.5l13.5-4c1.1-.3 2.2.3 2.5 1.3Z"/>"#,
+                r#"<path d="m6.2 5.3 3.1 3.9"/><path d="m12.4 3.4 3.1 4"/>"#,
+                r#"<path d="M3 11h18v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>"#,
+            ),
             Glyph::Upload => lucide!(
                 r#"<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>"#,
                 r#"<polyline points="17 8 12 3 7 8"/>"#,

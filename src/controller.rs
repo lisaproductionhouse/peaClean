@@ -14,12 +14,13 @@
 //! đĩa. Nút bấm chỉ dành cho việc thực hiện (chuyển đổi, di chuyển file).
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::backend::{Backend, ExportOutcome, MoveOutcome, TimelineInspection};
 use crate::cleanup;
 use crate::effects::{Effect, Watched};
+use crate::engine::project::{self, CAPCUT_CONTENT, CAPCUT_META};
 use crate::events::UiEvent;
 use crate::paths;
 use crate::plan::{self, format_size};
@@ -199,7 +200,23 @@ impl Controller {
 
     /// Xử lý file/thư mục được thả vào cửa sổ. Ở trang Dọn dẹp clip, thư mục được thêm làm thư
     /// mục rà soát còn file vẫn được nạp làm timeline; ở trang khác, mọi thứ coi là timeline.
+    /// Thư mục dự án CapCut thì trả về `draft_content.json` trong đó: đấy là dự án, không phải
+    /// thư mục footage để quét (quét nó có thể đề xuất chuyển file nội bộ của CapCut).
+    fn capcut_project_in(&self, path: &Path) -> Option<PathBuf> {
+        if !self.backend.is_directory(path) {
+            return None;
+        }
+        [CAPCUT_CONTENT, CAPCUT_META]
+            .iter()
+            .any(|name| self.backend.file_exists(&path.join(name)))
+            .then(|| path.join(CAPCUT_CONTENT))
+    }
+
     fn handle_drop(&self, state: &mut AppState, paths: Vec<PathBuf>, effects: &mut Vec<Effect>) {
+        let paths: Vec<PathBuf> = paths
+            .into_iter()
+            .map(|path| self.capcut_project_in(&path).unwrap_or(path))
+            .collect();
         if state.page != Page::Cleanup {
             add_timelines(state, paths, effects);
             return;
@@ -353,8 +370,15 @@ fn add_timelines(state: &mut AppState, paths: Vec<PathBuf>, effects: &mut Vec<Ef
 
     let mut added = Vec::new();
     let mut skipped = 0usize;
+    let mut batch = HashSet::new();
 
     for path in paths {
+        // Dự án CapCut gồm hai file cùng thư mục: nạp file nào cũng quy về `draft_content.json`,
+        // và thả cả hai cùng lúc chỉ là một dự án.
+        let path = project::capcut_content(&path).unwrap_or(path);
+        if !batch.insert(paths::normalize(&path)) {
+            continue;
+        }
         if state.has_path(&path) {
             skipped += 1;
             continue;
@@ -395,7 +419,22 @@ fn apply_inspection(
     // Không tìm thấy nghĩa là người dùng đã xóa file khỏi danh sách trong lúc đang đọc.
     if let Some(entry) = state.timelines.iter_mut().find(|entry| entry.id == id) {
         entry.stamp = stamp;
+        entry.parts.clear();
         match inspection {
+            TimelineInspection::Recognized { parts } => {
+                let missing = parts
+                    .iter()
+                    .any(|part| !part.found && part.name == CAPCUT_CONTENT);
+                entry.parts = parts;
+                entry.sequences.clear();
+                entry.status = if missing {
+                    TimelineStatus::Warning {
+                        reason: format!("Thiếu {CAPCUT_CONTENT} trong thư mục dự án"),
+                    }
+                } else {
+                    TimelineStatus::Unread
+                };
+            }
             TimelineInspection::Valid { mut sequences } => {
                 if entry.chosen_by_user {
                     keep_selection(&entry.sequences, &mut sequences);

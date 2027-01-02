@@ -9,9 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
 use crate::paths;
-use crate::state::{
-    AppState, ClipFacts, ConvertSettings, ExportJob, FilterKind, LogLine, PreviewFilter, Tone,
-};
+use crate::state::{AppState, ClipFacts, ConvertSettings, ExportJob, FilterKind, LogLine, PreviewFilter, Tone, TimelineStatus};
 
 /// Số dòng nhật ký tối đa tạo ra trước khi chạy (cảnh báo biết trước).
 const MAX_PREPARED_LOG: usize = 200;
@@ -323,6 +321,22 @@ pub fn prepare(state: &AppState) -> Result<Prepared, &'static str> {
                 "Không tính {} timeline chưa chọn: {}",
                 excluded.len(),
                 excluded.join(", ")
+            ),
+        );
+    }
+
+    // Dự án chưa đọc được thì không có đoạn nào để xuất: nói rõ trong nhật ký.
+    for entry in state
+        .timelines
+        .iter()
+        .filter(|entry| entry.status == TimelineStatus::Unread)
+    {
+        push_log(
+            &mut prepared.log,
+            Tone::Warning,
+            format!(
+                "Bỏ qua “{}”: chưa đọc được nội dung dự án (chờ đặc tả)",
+                entry.file_name
             ),
         );
     }

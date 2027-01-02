@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use crate::engine::project::ProjectKind;
 use crate::paths;
 use crate::plan::PlanSet;
 
@@ -71,6 +72,8 @@ pub enum TimelineStatus {
     Reading,
     /// File hợp lệ, kèm số clip tìm thấy.
     Valid { clip_count: u32 },
+    /// Đã nhận đúng loại dự án nhưng chưa có bộ đọc nội dung (chờ đặc tả).
+    Unread,
     /// File không dùng được; `reason` là một dòng tiếng Việt hiển thị cho người dùng.
     Warning { reason: String },
 }
@@ -114,14 +117,24 @@ pub struct FileStamp {
     pub len: u64,
 }
 
+/// Một file thành phần của dự án (CapCut gồm hai file cùng thư mục).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProjectPart {
+    pub name: &'static str,
+    pub found: bool,
+}
+
 /// Một file timeline đã nạp vào phiên làm việc.
 #[derive(Clone, Debug)]
 pub struct TimelineEntry {
     pub id: TimelineId,
+    /// File chính của dự án (CapCut: `draft_content.json`).
     pub path: PathBuf,
+    /// Tên hiện trên danh sách (CapCut: tên thư mục dự án).
     pub file_name: String,
-    /// Phần mở rộng viết hoa để hiện làm nhãn: "XML", "FCPXML", "DRP"...
-    pub kind: String,
+    pub kind: ProjectKind,
+    /// Các file thành phần của dự án gồm nhiều file (CapCut), có tìm thấy hay không.
+    pub parts: Vec<ProjectPart>,
     pub status: TimelineStatus,
     /// Các timeline trong file (rỗng nếu file chưa đọc xong hoặc không hợp lệ).
     pub sequences: Vec<SequenceFacts>,
@@ -135,20 +148,23 @@ pub struct TimelineEntry {
 
 impl TimelineEntry {
     pub fn new(id: TimelineId, path: PathBuf, status: TimelineStatus) -> Self {
-        let file_name = path
+        let kind = ProjectKind::of(&path);
+        // Dự án CapCut nào cũng tên file giống nhau: dùng tên thư mục dự án.
+        let named = match kind {
+            ProjectKind::CapCut => path.parent().unwrap_or(&path),
+            _ => &path,
+        };
+        let file_name = named
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_else(|| path.to_string_lossy().into_owned());
-        let kind = path
-            .extension()
-            .map(|ext| ext.to_string_lossy().to_uppercase())
-            .unwrap_or_else(|| "FILE".to_string());
 
         Self {
             id,
             path,
             file_name,
             kind,
+            parts: Vec::new(),
             status,
             sequences: Vec::new(),
             stamp: None,
@@ -1408,7 +1424,7 @@ impl AppState {
                     }
                 }
                 TimelineStatus::Warning { .. } => summary.warnings += 1,
-                TimelineStatus::Reading => {}
+                TimelineStatus::Unread | TimelineStatus::Reading => {}
             }
         }
         summary.clips = unique.len() as u32;

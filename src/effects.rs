@@ -4,9 +4,10 @@
 //! bằng `perform` rồi đưa kết quả trở lại `Controller` dưới dạng `UiEvent`. Rust thuần, không
 //! dính GPUI, nên viết test được.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::backend::Backend;
+use crate::engine::project::{ProjectKind, CAPCUT_META};
 use crate::events::UiEvent;
 use crate::state::{ExportJob, FileStamp, FolderId, MoveJob, TimelineId};
 
@@ -53,7 +54,7 @@ pub fn perform(effect: Effect, backend: &dyn Backend) -> Option<UiEvent> {
     match effect {
         Effect::InspectTimeline { id, path } => {
             // Lấy dấu trước khi đọc: file đổi trong lúc đọc sẽ được đọc lại.
-            let stamp = backend.file_stamp(&path);
+            let stamp = project_stamp(backend, &path);
             Some(UiEvent::TimelineInspected(
                 id,
                 backend.inspect_timeline(&path),
@@ -125,8 +126,24 @@ pub fn changed_files(watched: Vec<Watched>, backend: &dyn Backend) -> Vec<(Timel
     watched
         .into_iter()
         .filter_map(|(id, path, known)| {
-            let current = backend.file_stamp(&path)?;
+            let current = project_stamp(backend, &path)?;
             (known != Some(current)).then_some((id, current))
         })
         .collect()
+}
+
+/// Dấu của một dự án. CapCut gồm hai file nên gộp cả hai: đổi file nào cũng nhận ra.
+fn project_stamp(backend: &dyn Backend, path: &Path) -> Option<FileStamp> {
+    let main = backend.file_stamp(path);
+    if ProjectKind::of(path) != ProjectKind::CapCut {
+        return main;
+    }
+    let meta = backend.file_stamp(&path.with_file_name(CAPCUT_META));
+    match (main, meta) {
+        (Some(main), Some(meta)) => Some(FileStamp {
+            modified: main.modified.max(meta.modified),
+            len: main.len + meta.len,
+        }),
+        (main, meta) => main.or(meta),
+    }
 }

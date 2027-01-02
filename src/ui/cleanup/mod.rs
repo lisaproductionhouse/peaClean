@@ -59,6 +59,7 @@ pub fn render(
 
     let at_risk = cleanup::only_in_excluded(state);
     let unreadable = cleanup::unreadable_timelines(state);
+    let unread = cleanup::unread_projects(state);
     let body: AnyElement = match state.cleanup_view {
         CleanupView::Folders => workspace::scroll_body(folders::render(state, p, cx)),
         CleanupView::Review => review::render(state, inputs, p, cx),
@@ -76,6 +77,15 @@ pub fn render(
                 format!(
                     "{at_risk} file chỉ nằm ở timeline chưa chọn (cột trái): dọn dẹp sẽ coi là \
                      chưa dùng."
+                ),
+                p,
+            ))
+        })
+        .when(unread > 0, |this| {
+            this.child(warning_banner(
+                format!(
+                    "{unread} dự án chưa đọc được nội dung (chờ đặc tả): chưa cho di chuyển. Bỏ \
+                     chúng khỏi danh sách nếu vẫn muốn dọn."
                 ),
                 p,
             ))

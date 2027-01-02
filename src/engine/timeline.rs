@@ -10,34 +10,58 @@ use std::path::{Path, PathBuf};
 use super::drp;
 use super::models::SourceRange;
 use super::pathurl::pathurl_to_filesystem_path;
+use super::project::{self, ProjectKind, CAPCUT_CONTENT, CAPCUT_META};
 use super::xml_parser::{self, ParseOutcome};
 use crate::backend::TimelineInspection;
 use crate::paths;
-use crate::state::{ClipFacts, LogLine, SequenceFacts, Tone};
+use crate::state::{ClipFacts, LogLine, ProjectPart, SequenceFacts, Tone};
 
 pub(crate) const BYTES_PER_MB: f64 = 1024.0 * 1024.0;
 
 /// Đọc và kiểm tra một file timeline. Chạy ở luồng nền.
 pub fn inspect(path: &Path) -> TimelineInspection {
-    if path.is_dir() {
-        return invalid("Đây là thư mục, hãy thả file timeline");
+    let kind = ProjectKind::of(path);
+    if kind == ProjectKind::CapCut {
+        return recognize_capcut(path);
     }
-    let extension = path
-        .extension()
-        .map(|ext| ext.to_string_lossy().to_lowercase())
-        .unwrap_or_default();
-    match extension.as_str() {
-        "xml" | "fcpxml" => match xml_parser::parse_timeline(path, 0.0, 0.0) {
+    if path.is_dir() {
+        return invalid("Là thư mục, không phải file");
+    }
+
+    match kind {
+        ProjectKind::Xml => match xml_parser::parse_timeline(path, 0.0, 0.0) {
             Ok(outcome) => from_xml(path, outcome),
             Err(message) => invalid(short_reason(&message)),
         },
-        "drp" => match drp::read(path) {
+        ProjectKind::Resolve => match drp::read(path) {
             Ok(timelines) => from_drp(path, timelines),
             Err(reason) => invalid(reason),
         },
-        "" => invalid("File không có phần mở rộng"),
-        other => invalid(format!("Định dạng .{other} không được hỗ trợ")),
+        ProjectKind::Premiere => {
+            if path.is_file() {
+                TimelineInspection::Recognized { parts: Vec::new() }
+            } else {
+                invalid("Không đọc được file")
+            }
+        }
+        _ => match project::extension(path).as_str() {
+            "" => invalid("File không có phần mở rộng"),
+            "json" => invalid("Không phải file dự án CapCut (cần draft_content.json)"),
+            other => invalid(format!("Định dạng .{other} không được hỗ trợ")),
+        },
     }
+}
+
+/// Dự án CapCut (`path` là `draft_content.json`): kiểm tra cả hai file trong thư mục dự án.
+fn recognize_capcut(path: &Path) -> TimelineInspection {
+    let parts: Vec<ProjectPart> = [CAPCUT_CONTENT, CAPCUT_META]
+        .into_iter()
+        .map(|name| ProjectPart {
+            name,
+            found: path.with_file_name(name).is_file(),
+        })
+        .collect();
+    TimelineInspection::Recognized { parts }
 }
 
 fn invalid(reason: impl Into<String>) -> TimelineInspection {
@@ -248,6 +272,7 @@ mod tests {
         match inspect(path) {
             TimelineInspection::Valid { sequences } => sequences,
             TimelineInspection::Invalid { reason } => panic!("{}: {reason}", path.display()),
+            TimelineInspection::Recognized { .. } => panic!("{}: chưa đọc được", path.display()),
         }
     }
 

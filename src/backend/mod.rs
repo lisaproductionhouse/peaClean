@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::state::{ExportJob, FileStamp, MediaFile, MoveJob, SequenceFacts};
+use crate::state::{ExportJob, FileStamp, MediaFile, MoveJob, ProjectPart, SequenceFacts};
 
 pub mod real;
 
@@ -17,6 +17,9 @@ pub use real::RealBackend;
 pub enum TimelineInspection {
     /// File hợp lệ, kèm dữ kiện của từng timeline trong file (XML có đúng một).
     Valid { sequences: Vec<SequenceFacts> },
+    /// Đúng loại dự án nhưng chưa có bộ đọc nội dung (`.prproj`, CapCut). `parts` là các file
+    /// thành phần của dự án gồm nhiều file.
+    Recognized { parts: Vec<ProjectPart> },
     /// File không dùng được; `reason` là một dòng tiếng Việt hiển thị cho người dùng.
     Invalid { reason: String },
 }
